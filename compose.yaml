@@ -71,7 +71,7 @@ services:
     command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
 
   rabbitmq:
-    image: rabbitmq:4.2-alpine
+    image: rabbitmq:4.4-alpine
     hostname: rabbitmq
     restart: unless-stopped
     environment:
