@@ -23,7 +23,7 @@ final class DatabasesTest extends TestCase
             );
             $processes = [];
             for ($i = 0; $i < 12; ++$i) {
-                $process = proc_open([\PHP_BINARY, '-r', $code], [['pipe', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+                $process = proc_open([\PHP_BINARY, '-d', 'display_errors=1', '-r', $code], [['pipe', 'r'], ['pipe', 'w']], $pipes);
                 self::assertIsResource($process);
                 $processes[] = [$process, $pipes];
             }

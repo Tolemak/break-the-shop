@@ -21,10 +21,13 @@ x-app: &app
       condition: service_healthy
   security_opt:
     - no-new-privileges:true
+  cap_drop:
+    - ALL
 
 x-worker: &worker
   <<: *app
   mem_limit: 40m
+  cpus: 0.5
   pids_limit: 32
 
 services:
@@ -90,6 +93,7 @@ services:
     volumes:
       - broker:/var/lib/rabbitmq
     mem_limit: 160m
+    cpus: 0.5
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
