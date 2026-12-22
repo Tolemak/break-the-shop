@@ -95,12 +95,23 @@ final class Databases
         }
         $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'path' => $this->directory.'/'.$name.'.sqlite']);
         $connection->executeStatement('PRAGMA busy_timeout = 5000');
-        $connection->executeStatement('PRAGMA journal_mode = WAL');
+        $this->enableWal($connection, $name);
         $connection->executeStatement('PRAGMA synchronous = NORMAL');
         foreach ([...self::TABLES[$name], ...('lab' === $name ? [] : self::MESSAGING)] as $statement) {
             $connection->executeStatement($statement);
         }
 
         return $this->open[$name] = $connection;
+    }
+
+    /** SQLite ignores busy_timeout while it switches a new file to WAL */
+    private function enableWal(Connection $connection, string $name): void
+    {
+        $lock = fopen($this->directory.'/'.$name.'.lock', 'c');
+        if (false === $lock || !flock($lock, \LOCK_EX)) {
+            throw new \RuntimeException('Cannot lock the data directory');
+        }
+        $connection->executeStatement('PRAGMA journal_mode = WAL');
+        fclose($lock);
     }
 }

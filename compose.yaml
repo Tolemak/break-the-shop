@@ -1,7 +1,14 @@
 name: break-the-shop
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 5m
+    max-file: "2"
+
 x-app: &app
-  image: break-the-shop
+  image: ${IMAGE:-break-the-shop}
+  logging: *logging
   restart: unless-stopped
   init: true
   environment: &environment
@@ -14,10 +21,14 @@ x-app: &app
       condition: service_healthy
   security_opt:
     - no-new-privileges:true
+  cap_drop:
+    - ALL
 
 x-worker: &worker
   <<: *app
-  mem_limit: 80m
+  mem_limit: 40m
+  cpus: 0.5
+  pids_limit: 32
 
 services:
   web:
@@ -27,7 +38,8 @@ services:
       dockerfile: container/Dockerfile
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
-    mem_limit: 128m
+    mem_limit: 96m
+    pids_limit: 64
     healthcheck:
       test: ["CMD", "php", "-r", "exit(false === @file_get_contents('http://127.0.0.1:8080/health') ? 1 : 0);"]
       interval: 30s
@@ -38,48 +50,50 @@ services:
     environment:
       <<: *environment
       WORKER_NAME: ordering
-    command: ["php", "bin/console", "messenger:consume", "ordering", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "ordering", "--time-limit=3600", "--memory-limit=32M"]
   inventory:
     <<: *worker
     environment:
       <<: *environment
       WORKER_NAME: inventory
-    command: ["php", "bin/console", "messenger:consume", "inventory", "inventory_pool", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "inventory", "inventory_pool", "--time-limit=3600", "--memory-limit=32M"]
   payment:
     <<: *worker
     environment:
       <<: *environment
       WORKER_NAME: payment
-    command: ["php", "bin/console", "messenger:consume", "payment", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "payment", "payment_pool", "--time-limit=3600", "--memory-limit=32M"]
   shipping:
     <<: *worker
     environment:
       <<: *environment
       WORKER_NAME: shipping
-    command: ["php", "bin/console", "messenger:consume", "shipping", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "shipping", "--time-limit=3600", "--memory-limit=32M"]
   pool-1:
     <<: *worker
     environment:
       <<: *environment
       WORKER_NAME: pool-1
-    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=32M"]
   pool-2:
     <<: *worker
     environment:
       <<: *environment
       WORKER_NAME: pool-2
-    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=32M"]
 
   rabbitmq:
-    image: rabbitmq:4.2-alpine
+    image: rabbitmq:4.4-alpine
     hostname: rabbitmq
     restart: unless-stopped
+    logging: *logging
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-shop}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-shop}
     volumes:
       - broker:/var/lib/rabbitmq
-    mem_limit: 256m
+    mem_limit: 160m
+    cpus: 0.5
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s

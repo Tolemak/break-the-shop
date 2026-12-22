@@ -13,6 +13,7 @@ COPY . .
 RUN composer dump-autoload --no-dev --classmap-authoritative
 
 FROM php:8.4-apache
+LABEL org.opencontainers.image.source=https://github.com/Tolemak/break-the-shop
 RUN docker-php-ext-install sockets pcntl opcache
 COPY container/apache.conf /etc/apache2/sites-available/000-default.conf
 WORKDIR /app
