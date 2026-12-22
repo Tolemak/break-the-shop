@@ -1,0 +1,62 @@
+# Break the shop
+
+[Polska wersja](README.pl.md)
+
+A small shop you are allowed to break. Six short missions show what goes wrong in a system built on message queues and what fixes it: double charges, a race for the last piece, a growing queue, a bank that stops answering. A free lab has all the switches, bursts of orders, live metrics and a trace of every order.
+
+Symfony 8, RabbitMQ, React. Money, goods and customers are made up.
+
+## Run
+
+```sh
+docker compose up --build
+```
+
+Then open `http://localhost:8080`. Set `PORT` to use another port.
+
+## How it works
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Saga | The order decides the next command and the way back | `src/Ordering/Order.php` |
+| Outbox | A reply is stored in the same transaction as its effect, then sent | `src/Runtime/Outbox.php` |
+| Inbox | A message with a known id is not applied again | `src/Runtime/MessageRunner.php` |
+| Retries | 1, 2 and 4 seconds, then the step is given up; an undo is retried until it works | `src/Runtime/RetryPolicy.php` |
+| Dead letters | A message that ran out of retries can wait for a person, who sends it again or gives up | `src/Runtime/Parking.php` |
+| Circuit breaker | After three failed calls the bank is left alone for four seconds, then one trial call decides | `src/Payment/Breaker.php` |
+| Atomic reservation | Checking and taking stock is one statement, so parallel workers cannot sell the same piece | `src/Inventory/Stock.php` |
+| Competing consumers | A shop can move inventory and payment from one worker to three | `src/Runtime/Service.php` |
+| Admission control | With five orders in progress the next one is turned away at the door | `src/Ordering/Orders.php` |
+| Tracing | Every delivery is recorded with its cause, waiting time, work time and worker | `src/Lab/Deliveries.php` |
+
+Ordering, inventory, payment and shipping each have their own worker, queue and SQLite file. They talk only through RabbitMQ. Every visitor gets a private shop for two hours, so nobody breaks yours.
+
+The broker, the queues, the parallel workers, the race for stock, the retries and the duplicates are real. The bank is a pause of 250 ms, or 400 ms and an error. A service that is "down" is a check in front of its handler, so one visitor's outage does not stop the others.
+
+## Accepted trade-offs
+
+- SQLite instead of a database server: four isolated stores with no extra memory on a small VPS.
+- The page polls every 700 ms instead of keeping a connection open, because the VPS has one core.
+- All visitors share the six workers, so a big burst in one shop can slow another one down for a few seconds. Burst size, order count and request limits keep that short.
+- Two copies of a payment handled at the same moment can both reach the bank before either is recorded. The ledger still charges once; a real bank would get the message id as an idempotency key.
+- Parked messages are kept in SQLite, not in a RabbitMQ dead letter queue, because a queue cannot be searched by shop.
+- The observer reads all four stores to draw the page. The services never read each other's.
+
+## Develop
+
+PHP 8.4 with `pdo_sqlite` and `sockets`, Node 24 and a RabbitMQ on `127.0.0.1:5672`.
+
+```sh
+composer install
+php -S 127.0.0.1:8000 -t public
+WORKER_NAME=inventory php bin/console messenger:consume inventory inventory_pool
+WORKER_NAME=payment php bin/console messenger:consume payment payment_pool
+WORKER_NAME=ordering php bin/console messenger:consume ordering
+WORKER_NAME=shipping php bin/console messenger:consume shipping
+WORKER_NAME=pool-1 php bin/console messenger:consume inventory_pool payment_pool
+WORKER_NAME=pool-2 php bin/console messenger:consume inventory_pool payment_pool
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Tests: `vendor/bin/phpunit` and `npm --prefix web test`. `node bin/live-check.mjs` runs thirteen scenarios against a running shop. The API is described in [docs/contract.md](docs/contract.md).

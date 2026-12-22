@@ -1,0 +1,32 @@
+parameters:
+    shop.data_dir: '%env(resolve:DATA_DIR)%'
+    shop.retry_ms: 1000
+    shop.slow_ms: 2500
+    shop.bank_ms: 250
+    shop.bank_timeout_ms: 400
+    shop.race_ms: 150
+    shop.lifetime_seconds: 7200
+    env(DATA_DIR): '%kernel.project_dir%/var/data'
+    env(TRUSTED_PROXIES): ''
+    env(WORKER_NAME): 'worker'
+    env(MESSENGER_DSN): 'phpamqplib://guest:guest@127.0.0.1:5672/%%2f/shop'
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/Kernel.php'
+            - '../src/Messages/'
+
+when@test:
+    parameters:
+        shop.data_dir: '%kernel.project_dir%/var/test-data'
+        shop.retry_ms: 0
+        shop.slow_ms: 0
+        shop.bank_ms: 0
+        shop.bank_timeout_ms: 1
+        shop.race_ms: 0

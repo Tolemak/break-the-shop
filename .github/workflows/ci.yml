@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    uses: Tolemak/.github/.github/workflows/php-ci.yml@v2
+    with:
+      php-version: "8.4"
+      extensions: pdo_sqlite, sockets
+      coverage-min: 80
+  web:
+    uses: Tolemak/.github/.github/workflows/node-ci.yml@v2
+    with:
+      node-version: "24"
+      working-directory: web
+  repo:
+    uses: Tolemak/.github/.github/workflows/repo-ci.yml@v2
+    with:
+      dockerfile: container/Dockerfile

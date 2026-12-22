@@ -1,0 +1,7 @@
+framework:
+    trusted_proxies: '%env(TRUSTED_PROXIES)%'
+    trusted_headers: ['x-forwarded-for', 'x-forwarded-proto']
+
+when@test:
+    framework:
+        test: true

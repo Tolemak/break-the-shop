@@ -1,0 +1,74 @@
+import { useEffect, useState } from "react";
+import type { Trace } from "./contract.ts";
+import { MESSAGES, type Lang } from "./i18n.ts";
+import { waterfall } from "./trace.ts";
+import type { useShop } from "./useShop.ts";
+
+type Api = ReturnType<typeof useShop>;
+
+export function TraceView({ api, selected, pick, lang }: {
+  api: Api; selected: string | undefined; pick: (id: string) => void; lang: Lang;
+}) {
+  const orders = api.shop!.orders;
+  const order = orders.find(item => item.id === selected) ?? orders[0];
+  const t = MESSAGES[lang];
+  const final = order?.status === "completed" || order?.status === "cancelled";
+  return <section>
+    <h2>{t.trace}</h2>
+    {!order ? t.empty : <>
+      <label>{t.order}
+        <select value={order.id} onChange={event => pick(event.target.value)}>
+          {orders.map(item => <option key={item.id} value={item.id}>#{item.number.toLocaleString(lang)} · {t[item.status]}</option>)}
+        </select>
+      </label>
+      <Details key={order.id} id={order.id} load={api.trace} refresh={final ? null : api.shop} lang={lang} />
+    </>}
+  </section>;
+}
+
+function Details({ id, load, refresh, lang }: {
+  id: string; load: Api["trace"]; refresh: Api["shop"]; lang: Lang;
+}) {
+  const [data, setData] = useState<(Trace & { receivedAt: number }) | null>();
+  const t = MESSAGES[lang];
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    load(id, signal).then(value => {
+      if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
+    }).catch(() => {
+      if (!signal.aborted) setData(null);
+    });
+    return () => controller.abort();
+  }, [id, load, refresh]);
+  if (!data) return <p role="status">{data === null ? t.traceError : t.loading}</p>;
+  const num = (n: number) => n.toLocaleString(lang);
+  return <>
+    <p>{t.wait} ░ / {t.work} ▰</p>
+    <div className="scroll" tabIndex={0}>
+      {waterfall(data.spans, data.receivedAt).map(({ span, level, wait, work, duration, offset }) =>
+        <div className="span" key={span.id}>
+          <div style={{ paddingInlineStart: Math.min(level, 6) * 10 }}>
+            <strong>{span.message}</strong> · {t[span.service]}
+            <small>{t.attempt} {num(span.attempt)} · {span.consumer ?? t.waiting}</small>
+          </div>
+          <div className="track">
+            <div style={{ marginLeft: `min(${offset * 100}%, 100% - 3px)` }}>
+              <span style={{ width: wait / duration * 100 + "%" }} />
+              <b style={{ width: work / duration * 100 + "%" }} />
+            </div>
+            <small>{t.wait} {num(wait)} ms · {t.work} {num(work)} ms</small>
+          </div>
+          <strong className={span.outcome === "failed" || span.outcome === "duplicate_applied" ? "bad" : span.outcome === "handled" ? "ok" : ""}>
+            {span.outcome ? t[span.outcome] : span.startedAt === null ? t.waiting : t.work}
+            {span.error && " · " + t[span.error]}
+          </strong>
+        </div>)}
+    </div>
+    <h3>{t.journal}</h3>
+    {data.saga.map(step => <article key={`${step.at}:${step.trigger}:${step.from}:${step.to}`}>
+      {new Date(step.at).toLocaleTimeString(lang)} · {step.trigger} · {step.from && t[step.from]} → {t[step.to]}
+      <small>{t.commands} · {step.commands.join(", ") || "∅"}</small>
+    </article>)}
+  </>;
+}

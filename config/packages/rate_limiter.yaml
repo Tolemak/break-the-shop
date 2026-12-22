@@ -1,0 +1,10 @@
+framework:
+    rate_limiter:
+        shop: { policy: sliding_window, limit: 60, interval: '10 minutes' }
+        action: { policy: sliding_window, limit: 40, interval: '1 minute' }
+
+when@test:
+    framework:
+        rate_limiter:
+            shop: { policy: sliding_window, limit: 5, interval: '10 minutes' }
+            action: { policy: sliding_window, limit: 30, interval: '1 minute' }

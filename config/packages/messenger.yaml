@@ -1,0 +1,54 @@
+framework:
+    messenger:
+        transports:
+            ordering: &service
+                dsn: '%env(MESSENGER_DSN)%'
+                retry_strategy:
+                    service: App\Runtime\RetryPolicy
+                options: &options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: ordering }
+                    prefetch_count: 1
+                    wait_timeout: 1
+                    delay: { durable: true }
+                    queues: { ordering: { bindings: { ordering: ~ } } }
+            inventory:
+                <<: *service
+                options:
+                    <<: *options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: inventory }
+                    queues: { inventory: { bindings: { inventory: ~ } } }
+            inventory_pool:
+                <<: *service
+                options:
+                    <<: *options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: inventory_pool }
+                    queues: { inventory_pool: { bindings: { inventory_pool: ~ } } }
+            payment:
+                <<: *service
+                options:
+                    <<: *options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: payment }
+                    queues: { payment: { bindings: { payment: ~ } } }
+            payment_pool:
+                <<: *service
+                options:
+                    <<: *options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: payment_pool }
+                    queues: { payment_pool: { bindings: { payment_pool: ~ } } }
+            shipping:
+                <<: *service
+                options:
+                    <<: *options
+                    exchange: { name: shop, type: direct, default_publish_routing_key: shipping }
+                    queues: { shipping: { bindings: { shipping: ~ } } }
+
+when@test:
+    framework:
+        messenger:
+            transports:
+                ordering: { dsn: 'in-memory://?serialize=true', options: [] }
+                inventory_pool: { dsn: 'in-memory://?serialize=true', options: [] }
+                inventory: { dsn: 'in-memory://?serialize=true', options: [] }
+                payment_pool: { dsn: 'in-memory://?serialize=true', options: [] }
+                payment: { dsn: 'in-memory://?serialize=true', options: [] }
+                shipping: { dsn: 'in-memory://?serialize=true', options: [] }

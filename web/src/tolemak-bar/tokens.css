@@ -1,0 +1,19 @@
+:where(:root, [data-theme="dark"]) {
+  --tb-bg: #15171a;
+  --tb-fg: #e4e7eb;
+  --tb-muted: #8e97a2;
+  --tb-line: #2c3036;
+  --tb-accent: #5cb8ff;
+  --tb-warn: #ffb52e;
+  --tb-error: #ff5d5d;
+}
+
+:where(:root[data-theme="light"], [data-theme="light"]) {
+  --tb-bg: #f6f7f9;
+  --tb-fg: #1b1e22;
+  --tb-muted: #5b6570;
+  --tb-line: #d7dbe0;
+  --tb-accent: #0065b8;
+  --tb-warn: #945c00;
+  --tb-error: #c42b2b;
+}

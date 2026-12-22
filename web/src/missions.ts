@@ -1,0 +1,100 @@
+import type { Faults, Snapshot } from "./contract.ts";
+import type { Action } from "./useShop.ts";
+
+export const missions = ["saga", "twice", "last-piece", "queue", "bank", "parked"] as const;
+export type Mission = typeof missions[number];
+
+export const sources = {
+  saga: "Ordering/Order",
+  twice: "Runtime/MessageRunner",
+  "last-piece": "Inventory/Stock",
+  queue: "Runtime/Outbox",
+  bank: "Payment/Breaker",
+  parked: "Runtime/Parking",
+};
+
+export const defaults: Faults = {
+  down: { inventory: false, payment: false, shipping: false },
+  duplicates: false, bankTimeout: false, slow: false, deduplication: true,
+  breaker: true, atomicStock: true, admission: false, parking: false, consumers: 1,
+};
+
+export function plan(id: Mission, before?: Snapshot): Action {
+  const fix = !!before;
+  const action: Action = fix ? {} : { stock: 20 };
+  const faults = { ...defaults, down: { ...defaults.down } };
+  switch (id) {
+    case "saga":
+      faults.down.shipping = !fix;
+      break;
+    case "twice":
+      action.stock = 20;
+      faults.duplicates = true;
+      faults.deduplication = fix;
+      break;
+    case "last-piece":
+      action.stock = 1;
+      action.size = 3;
+      faults.consumers = 3;
+      faults.atomicStock = fix;
+      break;
+    case "queue":
+      action.size = 10;
+      faults.consumers = fix ? 3 : 1;
+      break;
+    case "bank":
+      action.stock = 20;
+      action.size = 5;
+      faults.bankTimeout = true;
+      faults.breaker = fix;
+      break;
+    case "parked":
+      faults.parking = true;
+      faults.down.payment = !fix;
+      if (before) return { faults, parked: { messageId: before.parked[0].messageId, action: "retry" } };
+  }
+  return { ...action, faults, quantity: 1 };
+}
+
+export interface Run {
+  start: Snapshot;
+  before?: Snapshot;
+}
+
+export function detect(id: Mission, shop: Snapshot | null, { start, before }: Run) {
+  if (!shop || shop === start) return "waiting";
+  if (shop.id !== start.id) return "miss";
+  const order = shop.orders[0];
+  const burst = shop.bursts[0];
+  if (id === "parked" && !before && shop.parked.length) return "damage";
+  if (!shop.settled) return "waiting";
+  if (id === "queue" || id === "bank" || id === "last-piece") {
+    if (!burst || burst.id === start.bursts[0]?.id || burst.durationMs === null) return "waiting";
+  } else if (!order || (id !== "parked" && order.id === start.orders[0]?.id)) return "waiting";
+
+  const completed = order?.status === "completed";
+  let matched: boolean;
+  switch (id) {
+    case "saga":
+      matched = shop.consistent && (before ? completed :
+        order.status === "cancelled" && order.refundedCents > 0);
+      break;
+    case "twice":
+      matched = before ? completed && order.chargedCents === order.totalCents && shop.consistent :
+        order.chargedCents > order.totalCents && !shop.consistent;
+      break;
+    case "last-piece":
+      matched = before ? shop.stock.oversold === 0 && shop.orders.filter(o => o.status === "completed").length === 1 :
+        shop.stock.oversold > 0;
+      break;
+    case "queue":
+      matched = burst.accepted === 10 && burst.consumers === (before ? 3 : 1);
+      break;
+    case "bank":
+      matched = before ? shop.bank.rejected > 0 : shop.bank.lostMs > 0;
+      break;
+    case "parked":
+      matched = !!before && completed && order.id === before.parked[0].orderId;
+  }
+  return matched ? before ? "done" : "damage" : "miss";
+}

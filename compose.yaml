@@ -1,0 +1,92 @@
+name: break-the-shop
+
+x-app: &app
+  image: break-the-shop
+  restart: unless-stopped
+  init: true
+  environment: &environment
+    MESSENGER_DSN: phpamqplib://${RABBITMQ_USER:-shop}:${RABBITMQ_PASSWORD:-shop}@rabbitmq:5672/%2f/shop
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+  volumes:
+    - data:/data
+  depends_on:
+    rabbitmq:
+      condition: service_healthy
+  security_opt:
+    - no-new-privileges:true
+
+x-worker: &worker
+  <<: *app
+  mem_limit: 80m
+
+services:
+  web:
+    <<: *app
+    build:
+      context: .
+      dockerfile: container/Dockerfile
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(false === @file_get_contents('http://127.0.0.1:8080/health') ? 1 : 0);"]
+      interval: 30s
+      timeout: 5s
+
+  ordering:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: ordering
+    command: ["php", "bin/console", "messenger:consume", "ordering", "--time-limit=3600", "--memory-limit=64M"]
+  inventory:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: inventory
+    command: ["php", "bin/console", "messenger:consume", "inventory", "inventory_pool", "--time-limit=3600", "--memory-limit=64M"]
+  payment:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: payment
+    command: ["php", "bin/console", "messenger:consume", "payment", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+  shipping:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: shipping
+    command: ["php", "bin/console", "messenger:consume", "shipping", "--time-limit=3600", "--memory-limit=64M"]
+  pool-1:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: pool-1
+    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+  pool-2:
+    <<: *worker
+    environment:
+      <<: *environment
+      WORKER_NAME: pool-2
+    command: ["php", "bin/console", "messenger:consume", "inventory_pool", "payment_pool", "--time-limit=3600", "--memory-limit=64M"]
+
+  rabbitmq:
+    image: rabbitmq:4.2-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-shop}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-shop}
+    volumes:
+      - broker:/var/lib/rabbitmq
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  broker:
+  data:
