@@ -12,7 +12,7 @@ RUN composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req
 COPY . .
 RUN composer dump-autoload --no-dev --classmap-authoritative
 
-FROM php:8.4-apache
+FROM php:8.6-apache
 RUN docker-php-ext-install sockets pcntl opcache
 COPY container/apache.conf /etc/apache2/sites-available/000-default.conf
 WORKDIR /app
