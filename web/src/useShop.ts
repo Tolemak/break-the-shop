@@ -49,7 +49,7 @@ export function appendEvents(previous: TimelineEvent[], batch: TimelineEvent[]) 
 export function useShop() {
   const [shop, setShop] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"shopBusy" | "limited" | "offline" | "writeError" | "expired" | null>(null);
+  const [error, setError] = useState<"shopBusy" | "orderLimit" | "limited" | "offline" | "writeError" | "expired" | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
   const send = useRef<(action: Action) => Promise<Snapshot | undefined>>(async () => undefined);
 
@@ -96,8 +96,8 @@ export function useShop() {
         schedule(0);
         return;
       }
-      if (reason instanceof HttpError && reason.message === "shop_busy") {
-        setError("shopBusy");
+      if (reason instanceof HttpError && (reason.message === "shop_busy" || reason.message === "order_limit")) {
+        setError(reason.message === "shop_busy" ? "shopBusy" : "orderLimit");
         schedule(interval);
         return;
       }
@@ -116,7 +116,7 @@ export function useShop() {
           signal, id ? "GET" : "POST");
         if (signal.aborted) return;
         accept(next);
-        setError(old => old === "writeError" || old === "shopBusy" ? old : null);
+        setError(old => old === "writeError" || old === "shopBusy" || old === "orderLimit" ? old : null);
         schedule(interval);
       } catch (reason) {
         if (!signal.aborted) recover(reason);

@@ -4,7 +4,7 @@
 
 Mały sklep, który wolno zepsuć. Sześć krótkich misji pokazuje, co się psuje w systemie opartym na kolejkach i co to naprawia: podwójne opłaty, wyścig o ostatnią sztukę, rosnąca kolejka, bank, który przestał odpowiadać. W trybie wolnym są wszystkie przełączniki, fale zamówień, metryki na żywo i ślad każdego zamówienia.
 
-Symfony 8, RabbitMQ, React. Pieniądze, towar i klienci są zmyśleni.
+Symfony 8.2, RabbitMQ 4.4, React 19. Pieniądze, towar i klienci są zmyśleni.
 
 ## Uruchomienie
 
@@ -44,7 +44,7 @@ Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty s
 
 ## Rozwój
 
-PHP 8.4 z `pdo_sqlite` i `sockets`, Node 24 oraz RabbitMQ na `127.0.0.1:5672`.
+PHP 8.6 z `pdo_sqlite` i `sockets`, Node 26 oraz RabbitMQ na `127.0.0.1:5672`.
 
 ```sh
 composer install

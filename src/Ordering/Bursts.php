@@ -17,13 +17,13 @@ final readonly class Bursts
     {
     }
 
-    /** @return array<string, mixed>|null */
+    /** @return array<string, mixed>|null null when the shop is full */
     public function run(Shop $shop, int $size, int $quantity): ?array
     {
         $id = Uuid::v7()->toRfc4122();
         $startedAt = (int) (microtime(true) * 1000);
         $accepted = \count($this->orders->place($shop, $quantity, $size, $id));
-        if (0 === $accepted && !$this->orders->isBusy($shop)) {
+        if (0 === $accepted && $this->orders->isFull($shop)) {
             return null;
         }
         $this->databases->of(Service::Ordering)->insert('bursts', [

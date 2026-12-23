@@ -42,10 +42,10 @@ final readonly class Orders
         return $orders;
     }
 
-    public function isBusy(Shop $shop): bool
+    public function isFull(Shop $shop): bool
     {
-        return $shop->faults->admission && self::MAX_OPEN <= (int) $this->databases->of(Service::Ordering)->fetchOne(
-            'SELECT COUNT(*) FROM orders WHERE shop_id = ? AND finished_at IS NULL',
+        return self::LIMIT <= (int) $this->databases->of(Service::Ordering)->fetchOne(
+            'SELECT COUNT(*) FROM orders WHERE shop_id = ?',
             [$shop->id],
         );
     }

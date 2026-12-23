@@ -6,6 +6,7 @@ namespace App\Tests;
 
 use App\Lab\Deliveries;
 use App\Lab\Faults;
+use App\Ordering\Orders;
 use App\Runtime\Service;
 use PHPUnit\Framework\Attributes\TestWith;
 
@@ -83,8 +84,27 @@ final class LoadTest extends ShopTestCase
         $this->breakShop($shop, admission: true);
         self::assertSame(5, $this->api('POST', "/$shop/bursts", ['size' => 8, 'quantity' => 1], 202)['accepted']);
         self::assertSame(['error' => 'shop_busy'], $this->api('POST', "/$shop/orders", ['quantity' => 1], 429));
+        self::assertSame('1', $this->client->getResponse()->headers->get('Retry-After'));
         $refused = $this->api('POST', "/$shop/bursts", ['size' => 2, 'quantity' => 1], 202);
         self::assertSame([0, 0], [$refused['accepted'], $refused['durationMs']]);
+    }
+
+    /** @param array<string, int> $body */
+    #[TestWith(['orders', ['quantity' => 1], false])]
+    #[TestWith(['orders', ['quantity' => 1], true])]
+    #[TestWith(['bursts', ['size' => 2, 'quantity' => 1], false])]
+    #[TestWith(['bursts', ['size' => 2, 'quantity' => 1], true])]
+    public function testAFullShopReportsTheOrderLimitEvenWhenItIsBusy(string $path, array $body, bool $admission): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, admission: $admission);
+        for ($number = 1; $number <= Orders::LIMIT; ++$number) {
+            $this->databases()->of(Service::Ordering)->insert('orders', ['id' => "$number", 'shop_id' => $shop, 'number' => $number, 'quantity' => 1, 'total_cents' => 1, 'status' => 'placed', 'created_at' => '']);
+        }
+
+        self::assertSame(['error' => 'order_limit'], $this->api('POST', "/$shop/$path", $body, 429));
+        self::assertFalse($this->client->getResponse()->headers->has('Retry-After'));
+        self::assertSame([], $this->api('GET', "/$shop")['bursts']);
     }
 
     public function testAdmissionLetsOrdersInAgainWhenTheQueueIsEmpty(): void

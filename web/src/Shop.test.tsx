@@ -406,6 +406,27 @@ it("when admission refuses an order polling and subsequent purchases still work"
   expect(writes().at(-1)).toEqual(["POST", "/api/shops/store/orders", { quantity: 1 }]);
 });
 
+it.each([
+  ["en", "Place an order", "This shop is full"],
+  ["en", "Send burst", "This shop is full"],
+  ["pl", "Złóż zamówienie", "Ten sklep jest pełny"],
+] as const)("when a full shop answers in %s to %s running orders keep updating and the controls still work", async (lang, action, message) => {
+  await open(snapshot({ orders: [{ ...order, status: "placed" }], settled: false }));
+  act(() => root.render(<Shop lang={lang} />));
+  respond({ error: "order_limit" }, 429);
+  await click(action);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+  expect(host.querySelectorAll("button:disabled, select:disabled")).toHaveLength(0);
+  respond(snapshot({ orders: [order] }));
+  await tick(700);
+  expect(host.querySelector("article")?.textContent).toContain(lang === "en" ? "Completed" : "Zrealizowane");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+  respond({ ...defaults, slow: true });
+  await click(lang === "en" ? "Slow queue" : "Wolna kolejka");
+  expect(writes().at(-1)).toEqual(["PUT", "/api/shops/store/faults", { ...defaults, slow: true }]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it.each(["Retry", "Discard"])("when an operator chooses %s the parked message leaves the list", async label => {
   await open(snapshot({ parked: [parked], settled: false }));
   await click("Parked messages (1)");

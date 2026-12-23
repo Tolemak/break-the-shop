@@ -10,18 +10,18 @@ permissions:
 
 jobs:
   php:
-    uses: Tolemak/.github/.github/workflows/php-ci.yml@v2
+    uses: Tolemak/.github/.github/workflows/php-ci.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
     with:
-      php-version: "8.4"
+      php-version: "8.6"
       extensions: pdo_sqlite, sockets
       coverage-min: 80
   web:
-    uses: Tolemak/.github/.github/workflows/node-ci.yml@v2
+    uses: Tolemak/.github/.github/workflows/node-ci.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
     with:
-      node-version: "24"
+      node-version: "26"
       working-directory: web
   repo:
-    uses: Tolemak/.github/.github/workflows/repo-ci.yml@v2
+    uses: Tolemak/.github/.github/workflows/repo-ci.yml@4d00466887a8b43aeb34f1cf54f3ccf394132d35 # v2.1.0
     with:
       dockerfile: container/Dockerfile
   stack:
@@ -31,6 +31,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
       - run: docker compose build web
       - run: docker compose up -d --wait
       - run: node bin/live-check.mjs http://127.0.0.1:8080

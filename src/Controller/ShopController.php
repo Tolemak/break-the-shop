@@ -81,7 +81,7 @@ final readonly class ShopController
             }
             $burst = $this->bursts->run($shop, $size, $quantity);
 
-            return null === $burst ? $this->tooMany(3600) : $this->answer($burst, 202);
+            return null === $burst ? $this->error('order_limit', 429) : $this->answer($burst, 202);
         });
     }
 
@@ -158,7 +158,7 @@ final readonly class ShopController
 
     private function refused(Shop $shop): JsonResponse
     {
-        return $this->orders->isBusy($shop) ? $this->tooMany(1, 'shop_busy') : $this->tooMany(3600);
+        return $this->orders->isFull($shop) ? $this->error('order_limit', 429) : $this->tooMany(1, 'shop_busy');
     }
 
     private function limit(RateLimiterFactoryInterface $factory, string $key): ?JsonResponse
