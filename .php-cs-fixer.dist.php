@@ -12,5 +12,6 @@ return (new PhpCsFixer\Config())
         'declare_strict_types' => true,
     ])
     ->setRiskyAllowed(true)
+    ->setUnsupportedPhpVersionAllowed(true)
     ->setCacheFile(__DIR__.'/var/.php-cs-fixer.cache')
     ->setFinder($finder);

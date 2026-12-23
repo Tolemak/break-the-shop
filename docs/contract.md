@@ -14,7 +14,7 @@ The browser polls one endpoint. Every visitor works in a private shop, so one vi
 | GET | `/api/shops/{id}/orders/{orderId}` | none | 200, `Trace`; 404 `order_not_found` |
 | POST | `/api/shops/{id}/parked/{messageId}` | `{"action": "retry"}` or `{"action": "discard"}` | 202, `{"messageId": "…"}`; 404 `message_not_found` |
 
-Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds, `shop_busy` 429 when admission control turns an order away. A burst answers 202 even when some of its orders were turned away.
+Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds, `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
 
 ## Snapshot
 

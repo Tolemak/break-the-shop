@@ -180,9 +180,10 @@ final class SagaTest extends ShopTestCase
     {
         $shop = $this->openShop();
         for ($number = 1; $number <= Orders::LIMIT; ++$number) {
-            $this->databases()->of(Service::Ordering)->insert('orders', ['id' => "$number", 'shop_id' => $shop, 'number' => $number, 'quantity' => 1, 'total_cents' => 1, 'status' => 'cancelled', 'created_at' => '']);
+            $this->databases()->of(Service::Ordering)->insert('orders', ['id' => "$number", 'shop_id' => $shop, 'number' => $number, 'quantity' => 1, 'total_cents' => 1, 'status' => 'cancelled', 'created_at' => '', 'finished_at' => 1]);
         }
-        self::assertSame(['error' => 'too_many_requests'], $this->api('POST', "/$shop/orders", ['quantity' => 1], 429));
+        self::assertSame(['error' => 'order_limit'], $this->api('POST', "/$shop/orders", ['quantity' => 1], 429));
+        self::assertFalse($this->client->getResponse()->headers->has('Retry-After'));
     }
 
     public function testForgetsExpiredShops(): void

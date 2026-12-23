@@ -4,7 +4,7 @@
 
 A small shop you are allowed to break. Six short missions show what goes wrong in a system built on message queues and what fixes it: double charges, a race for the last piece, a growing queue, a bank that stops answering. A free lab has all the switches, bursts of orders, live metrics and a trace of every order.
 
-Symfony 8, RabbitMQ, React. Money, goods and customers are made up.
+Symfony 8.2, RabbitMQ 4.4, React 19. Money, goods and customers are made up.
 
 ## Run
 
@@ -44,7 +44,7 @@ The broker, the queues, the parallel workers, the race for stock, the retries an
 
 ## Develop
 
-PHP 8.4 with `pdo_sqlite` and `sockets`, Node 24 and a RabbitMQ on `127.0.0.1:5672`.
+PHP 8.6 with `pdo_sqlite` and `sockets`, Node 26 and a RabbitMQ on `127.0.0.1:5672`.
 
 ```sh
 composer install
