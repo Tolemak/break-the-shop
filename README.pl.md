@@ -6,6 +6,10 @@ Mały sklep, który wolno zepsuć. Sześć krótkich misji pokazuje, co się psu
 
 Symfony 8.2, RabbitMQ 4.4, React 19. Pieniądze, towar i klienci są zmyśleni.
 
+![Misja: klient zapłacił dwa razy, teraz to napraw](docs/images/mission-pl.png)
+
+![Tryb wolny: przepływ komunikatów, awarie i zabezpieczenia](docs/images/lab-pl.png)
+
 ## Uruchomienie
 
 ```sh
