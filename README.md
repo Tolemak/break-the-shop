@@ -6,6 +6,10 @@ A small shop you are allowed to break. Six short missions show what goes wrong i
 
 Symfony 8.2, RabbitMQ 4.4, React 19. Money, goods and customers are made up.
 
+![A mission: the customer paid twice, now fix it](docs/images/mission-en.png)
+
+![The free lab with the message flow, faults and protections](docs/images/lab-en.png)
+
 ## Run
 
 ```sh
