@@ -472,6 +472,65 @@ it("when a delivery retries the waterfall keeps its parent depth and separates w
   ]);
 });
 
+it("shows a slow trace and keeps refreshing while the order is active", async () => {
+  const pending: Order = { ...order, status: "placed" };
+  const shop = snapshot({ orders: [pending], settled: false });
+  await open(shop);
+  let requests = 0;
+  api.mockImplementation(async url => {
+    if (!String(url).includes("/orders/")) return Response.json(shop);
+    const attempt = ++requests;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return Response.json({ order: pending, spans: [{ ...first, attempt }], saga: [] });
+  });
+  await click("#1");
+  await tick(700);
+  await tick(300);
+  expect(host.textContent).toContain("inventory-1");
+  expect(requests).toBe(2);
+  await tick(400);
+  expect(requests).toBe(2);
+  await tick(600);
+  expect(host.textContent).toContain("Attempt 2");
+});
+
+it("aborts a replaced trace and ignores its late response", async () => {
+  await open(snapshot({ orders: [order, { ...order, id: "two", number: 2 }] }));
+  api.mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return Response.json({ order, spans: [first], saga: [] });
+  });
+  await click("Trace");
+  const signal = api.mock.calls.at(-1)?.[1]?.signal;
+  respond({ order, spans: [{ ...first, consumer: "inventory-2" }], saga: [] });
+  const select = host.querySelector("section select") as HTMLSelectElement;
+  await act(async () => {
+    select.value = "two";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(signal?.aborted).toBe(true);
+  expect(host.textContent).toContain("inventory-2");
+  await tick(1000);
+  expect(host.textContent).toContain("inventory-2");
+  expect(host.textContent).not.toContain("inventory-1");
+});
+
+it("retries a failed trace and aborts the retry on unmount", async () => {
+  const shop = snapshot({ orders: [{ ...order, status: "placed" }], settled: false });
+  await open(shop);
+  respond({}, 500);
+  await click("#1");
+  expect(host.textContent).toContain("Couldn’t load the trace");
+  respond(shop);
+  api.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  await tick(700);
+  const signal = api.mock.calls.at(-1)?.[1]?.signal;
+  expect(api.mock.calls.at(-1)?.[0]).toBe("/api/shops/store/orders/one");
+  expect(signal?.aborted).toBe(false);
+  act(() => root.render(null));
+  expect(signal?.aborted).toBe(true);
+});
+
 it("when a selected order completes the trace shows both deliveries and stops refreshing", async () => {
   const pending: Order = { ...order, status: "placed" };
   const saga = [{ at: 10, from: null, to: "placed", trigger: "PlaceOrder", commands: ["ReserveStock"] }];
