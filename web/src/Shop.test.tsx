@@ -515,6 +515,28 @@ it("aborts a replaced trace and ignores its late response", async () => {
   expect(host.textContent).not.toContain("inventory-1");
 });
 
+it("times out a hanging trace and runs the queued final refresh", async () => {
+  await open(snapshot({ orders: [{ ...order, status: "placed" }], settled: false }));
+  api.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  await click("#1");
+  const signal = api.mock.calls.at(-1)?.[1]?.signal;
+  const done = snapshot({ orders: [order] });
+  api.mockImplementation(async url => {
+    if (!String(url).includes("/orders/")) return Response.json(done);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return Response.json({ order, spans: [first], saga: [] });
+  });
+  await tick(700);
+  await tick(9299);
+  expect(signal?.aborted).toBe(false);
+  await tick(1);
+  expect(host.textContent).toContain("Couldn’t load the trace");
+  expect(signal?.aborted).toBe(true);
+  await tick(100);
+  expect(host.textContent).toContain("inventory-1");
+  expect(host.textContent).not.toContain("Couldn’t load the trace");
+});
+
 it("retries a failed trace and aborts the retry on unmount", async () => {
   const shop = snapshot({ orders: [{ ...order, status: "placed" }], settled: false });
   await open(shop);
@@ -529,6 +551,7 @@ it("retries a failed trace and aborts the retry on unmount", async () => {
   expect(signal?.aborted).toBe(false);
   act(() => root.render(null));
   expect(signal?.aborted).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("when a selected order completes the trace shows both deliveries and stops refreshing", async () => {

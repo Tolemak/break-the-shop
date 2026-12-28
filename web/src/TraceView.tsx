@@ -33,28 +33,40 @@ function Details({ id, load, refresh, lang }: {
   const request = useRef<() => void>(() => {});
   const t = MESSAGES[lang];
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let loading = false;
+    let cancel: (() => void) | undefined;
     let queued = false;
     function fetchTrace() {
-      if (loading) {
+      if (cancel) {
         queued = true;
         return;
       }
-      loading = true;
       queued = false;
+      const controller = new AbortController();
+      const { signal } = controller;
+      function finish() {
+        clearTimeout(timer);
+        cancel = undefined;
+        if (queued) fetchTrace();
+      }
+      const timer = setTimeout(() => {
+        controller.abort();
+        setData(null);
+        finish();
+      }, 10_000);
+      cancel = () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
       load(id, signal).then(value => {
         if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
       }).catch(() => {
         if (!signal.aborted) setData(null);
       }).finally(() => {
-        loading = false;
-        if (queued && !signal.aborted) fetchTrace();
+        if (!signal.aborted) finish();
       });
     }
     request.current = fetchTrace;
-    return () => controller.abort();
+    return () => cancel?.();
   }, [id, load]);
   useEffect(() => {
     request.current();
