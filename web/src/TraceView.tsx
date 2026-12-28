@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Trace } from "./contract.ts";
 import { MESSAGES, type Lang } from "./i18n.ts";
 import { waterfall } from "./trace.ts";
@@ -30,16 +30,46 @@ function Details({ id, load, refresh, lang }: {
   id: string; load: Api["trace"]; refresh: Api["shop"]; lang: Lang;
 }) {
   const [data, setData] = useState<(Trace & { receivedAt: number }) | null>();
+  const request = useRef<() => void>(() => {});
   const t = MESSAGES[lang];
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    load(id, signal).then(value => {
-      if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
-    }).catch(() => {
-      if (!signal.aborted) setData(null);
-    });
-    return () => controller.abort();
+    let cancel: (() => void) | undefined;
+    let queued = false;
+    function fetchTrace() {
+      if (cancel) {
+        queued = true;
+        return;
+      }
+      queued = false;
+      const controller = new AbortController();
+      const { signal } = controller;
+      function finish() {
+        clearTimeout(timer);
+        cancel = undefined;
+        if (queued) fetchTrace();
+      }
+      const timer = setTimeout(() => {
+        controller.abort();
+        setData(null);
+        finish();
+      }, 10_000);
+      cancel = () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
+      load(id, signal).then(value => {
+        if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
+      }).catch(() => {
+        if (!signal.aborted) setData(null);
+      }).finally(() => {
+        if (!signal.aborted) finish();
+      });
+    }
+    request.current = fetchTrace;
+    return () => cancel?.();
+  }, [id, load]);
+  useEffect(() => {
+    request.current();
   }, [id, load, refresh]);
   if (!data) return <p role="status">{data === null ? t.traceError : t.loading}</p>;
   const num = (n: number) => n.toLocaleString(lang);
