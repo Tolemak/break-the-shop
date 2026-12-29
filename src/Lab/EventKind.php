@@ -15,5 +15,6 @@ enum EventKind: string
     case RetryScheduled = 'retry_scheduled';
     case GaveUp = 'gave_up';
     case Parked = 'parked';
+    case WorkerDied = 'worker_died';
     case OrderStatus = 'order_status';
 }

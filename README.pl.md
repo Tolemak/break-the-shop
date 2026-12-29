@@ -2,7 +2,7 @@
 
 [English version](README.md)
 
-Mały sklep, który wolno zepsuć. Sześć krótkich misji pokazuje, co się psuje w systemie opartym na kolejkach i co to naprawia: podwójne opłaty, wyścig o ostatnią sztukę, rosnąca kolejka, bank, który przestał odpowiadać. W trybie wolnym są wszystkie przełączniki, fale zamówień, metryki na żywo i ślad każdego zamówienia.
+Mały sklep, który wolno zepsuć. Siedem krótkich misji pokazuje, co się psuje w systemie opartym na kolejkach i co to naprawia: podwójne opłaty, opłacone zamówienie, które utknęło, wyścig o ostatnią sztukę, rosnąca kolejka, bank, który przestał odpowiadać. W trybie wolnym są wszystkie przełączniki, fale zamówień, metryki na żywo i ślad każdego zamówienia.
 
 Symfony 8.2, RabbitMQ 4.4, React 19. Pieniądze, towar i klienci są zmyśleni.
 
@@ -41,7 +41,7 @@ Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 mi
 
 Zamówienia, magazyn, płatności i wysyłka mają osobne procesy, kolejki i pliki SQLite. Rozmawiają tylko przez RabbitMQ. Każdy gość dostaje na dwie godziny własny sklep, więc nikt nie zepsuje Twojego.
 
-Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty są prawdziwe. Bank to pauza 250 ms albo 400 ms i błąd. Usługa „wyłączona” to warunek przed jej handlerem, dzięki czemu awaria jednego gościa nie zatrzymuje pozostałych.
+Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty są prawdziwe. Bank to pauza 250 ms albo 400 ms i błąd. Usługa „wyłączona” to warunek przed jej handlerem, dzięki czemu awaria jednego gościa nie zatrzymuje pozostałych. Proces, który „pada” po płatności, zatwierdza opłatę i pomija odpowiedź. Po prawdziwej awarii RabbitMQ doręczyłby też polecenie jeszcze raz, ale inbox pomija kopię, więc bez outboxa odpowiedź i tak przepada.
 
 ## Świadome kompromisy
 
@@ -70,4 +70,4 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Testy: `vendor/bin/phpunit` i `npm --prefix web test`. `node bin/live-check.mjs` sprawdza trzynaście scenariuszy na działającym sklepie. Opis API: [docs/contract.md](docs/contract.md).
+Testy: `vendor/bin/phpunit` i `npm --prefix web test`. `node bin/live-check.mjs` sprawdza piętnaście scenariuszy na działającym sklepie. Opis API: [docs/contract.md](docs/contract.md).

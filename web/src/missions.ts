@@ -1,22 +1,23 @@
 import type { Faults, Snapshot } from "./contract.ts";
 import type { Action } from "./useShop.ts";
 
-export const missions = ["saga", "twice", "last-piece", "queue", "bank", "parked"] as const;
+export const missions = ["saga", "twice", "outbox", "last-piece", "queue", "bank", "parked"] as const;
 export type Mission = typeof missions[number];
 
 export const sources = {
   saga: "Ordering/Order",
   twice: "Runtime/MessageRunner",
+  outbox: "Runtime/Outbox",
   "last-piece": "Inventory/Stock",
-  queue: "Runtime/Outbox",
+  queue: "Runtime/Service",
   bank: "Payment/Breaker",
   parked: "Runtime/Parking",
 };
 
 export const defaults: Faults = {
   down: { inventory: false, payment: false, shipping: false },
-  duplicates: false, bankTimeout: false, slow: false, deduplication: true,
-  breaker: true, atomicStock: true, admission: false, parking: false, consumers: 1,
+  duplicates: false, bankTimeout: false, slow: false, crash: false, deduplication: true,
+  breaker: true, atomicStock: true, admission: false, parking: false, outbox: true, consumers: 1,
 };
 
 export function plan(id: Mission, before?: Snapshot): Action {
@@ -31,6 +32,11 @@ export function plan(id: Mission, before?: Snapshot): Action {
       action.stock = 20;
       faults.duplicates = true;
       faults.deduplication = fix;
+      break;
+    case "outbox":
+      action.stock = 20;
+      faults.crash = true;
+      faults.outbox = fix;
       break;
     case "last-piece":
       action.stock = 1;
@@ -72,6 +78,8 @@ export function detect(id: Mission, shop: Snapshot | null, { start, before }: Ru
   const order = shop.orders[0];
   const burst = shop.bursts[0];
   if (id === "parked" && !before && shop.parked.length) return "damage";
+  const died = shop.events.some(event => event.kind === "worker_died");
+  if (id === "outbox" && !before && died && order?.status === "stock_reserved" && order.chargedCents > 0) return "damage";
   if (inProgress(id, shop)) return "waiting";
   if (id === "queue" || id === "bank" || id === "last-piece") {
     if (!burst || burst.id === start.bursts[0]?.id || burst.durationMs === null) return "waiting";
@@ -87,6 +95,9 @@ export function detect(id: Mission, shop: Snapshot | null, { start, before }: Ru
     case "twice":
       matched = before ? completed && order.chargedCents === order.totalCents && shop.consistent :
         order.chargedCents > order.totalCents && !shop.consistent;
+      break;
+    case "outbox":
+      matched = !!before && died && completed && order.chargedCents === order.totalCents;
       break;
     case "last-piece":
       matched = before ? shop.stock.oversold === 0 && shop.orders.filter(o => o.status === "completed").length === 1 :

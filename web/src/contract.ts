@@ -5,11 +5,13 @@ export interface Faults {
   bankTimeout: boolean;
   duplicates: boolean;
   slow: boolean;
+  crash: boolean;
   deduplication: boolean;
   atomicStock: boolean;
   breaker: boolean;
   admission: boolean;
   parking: boolean;
+  outbox: boolean;
   consumers: 1 | 3;
 }
 
@@ -33,7 +35,7 @@ export type EventKind =
   | "published" | "delivered" | "handled"
   | "duplicate_ignored" | "duplicate_applied"
   | "failed" | "retry_scheduled" | "gave_up" | "parked"
-  | "order_status";
+  | "worker_died" | "order_status";
 
 export interface TimelineEvent {
   seq: number;

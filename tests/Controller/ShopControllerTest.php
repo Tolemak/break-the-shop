@@ -32,8 +32,8 @@ final class ShopControllerTest extends ShopTestCase
         $shop = $this->openShop();
         $faults = [
             'down' => ['inventory' => false, 'payment' => true, 'shipping' => false],
-            'bankTimeout' => true, 'duplicates' => true, 'slow' => true, 'deduplication' => false, 'atomicStock' => false,
-            'breaker' => false, 'admission' => true, 'parking' => true, 'consumers' => 3,
+            'bankTimeout' => true, 'duplicates' => true, 'slow' => true, 'crash' => true, 'deduplication' => false, 'atomicStock' => false,
+            'breaker' => false, 'admission' => true, 'parking' => true, 'outbox' => false, 'consumers' => 3,
         ];
         self::assertSame($faults, $this->api('PUT', "/$shop/faults", $faults));
         $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);

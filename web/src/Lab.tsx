@@ -8,8 +8,8 @@ import { MESSAGES, type Lang, type Messages } from "./i18n.ts";
 import { useShop } from "./useShop.ts";
 
 const switches = {
-  faults: ["inventory", "payment", "shipping", "duplicates", "slow", "bankTimeout"],
-  protections: ["deduplication", "atomicStock", "breaker", "admission", "parking"],
+  faults: ["inventory", "payment", "shipping", "duplicates", "slow", "bankTimeout", "crash"],
+  protections: ["deduplication", "atomicStock", "breaker", "admission", "parking", "outbox"],
   scale: ["consumers"],
 } as const;
 type Api = ReturnType<typeof useShop>;

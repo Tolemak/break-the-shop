@@ -5,7 +5,7 @@ import type { Faults, Snapshot, TimelineEvent, Order, ParkedMessage, Span, Burst
 import { Shop } from "./Shop.tsx";
 import { SHOP_KEY } from "./useShop.ts";
 
-import { detect, type Mission } from "./missions.ts";
+import { detect, missions, sources, type Mission } from "./missions.ts";
 import { sample, depth } from "./series.ts";
 import { waterfall } from "./trace.ts";
 
@@ -14,7 +14,7 @@ const metrics = { queued: 0, delayed: 0, running: 0, finished: 0, failed: 0, wai
 const defaults: Faults = {
   down: { inventory: false, payment: false, shipping: false },
   bankTimeout: false, atomicStock: true, breaker: true, admission: false, parking: false, consumers: 1,
-  duplicates: false, slow: false, deduplication: true,
+  duplicates: false, slow: false, crash: false, deduplication: true, outbox: true,
 };
 
 function snapshot(changes: Partial<Snapshot> = {}): Snapshot {
@@ -292,6 +292,12 @@ const cases: Case[] = [
     fresh: true, comparison: /30.00.*15.00.*After.*15.00/, pattern: "Inbox",
   },
   {
+    mission: "outbox", broken: { crash: true, outbox: false }, fixed: { crash: true },
+    damage: { orders: [{ ...order, status: "stock_reserved" }], events: [event(4, "worker_died")], settled: false },
+    repair: { orders: [order], events: [event(4, "worker_died")] },
+    fresh: true, comparison: /Stock reserved.*15.00.*After.*Completed.*15.00/, pattern: "Outbox",
+  },
+  {
     mission: "last-piece", broken: { consumers: 3, atomicStock: false }, fixed: { consumers: 3 },
     damage: { bursts: [race], consistent: false, stock: { ...snapshot().stock, initial: 1, oversold: 2, sold: 3 } },
     repair: { bursts: [race], orders: [order], stock: { ...snapshot().stock, initial: 1, sold: 1 } },
@@ -373,6 +379,29 @@ it.each(cases)("when $mission has no matching settled damage it cannot unlock th
   expect(detect(mission, snapshot(damage), { start })).toBe("damage");
 });
 
+
+it("when the worker has not died the outbox mission claims neither damage nor repair", () => {
+  const start = snapshot();
+  const paid = snapshot({ orders: [{ ...order, status: "stock_reserved" }], settled: false });
+  expect(detect("outbox", paid, { start })).toBe("waiting");
+  expect(detect("outbox", snapshot({ orders: [order] }), { start, before: paid })).toBe("miss");
+  const early = snapshot({ orders: [{ ...order, status: "stock_reserved" }], settled: false, events: [event(4, "worker_died")] });
+  expect(detect("outbox", early, { start, before: paid })).toBe("waiting");
+});
+
+it("when a mission is done it links to the code of its pattern", () => {
+  const files = import.meta.glob("../../src/**/*.php", { query: "?raw", import: "default", eager: true });
+  const code = Object.fromEntries(missions.map(id => [id, files[`../../src/${sources[id]}.php`]]));
+  expect(code).toEqual({
+    saga: expect.stringContaining("function undo("),
+    twice: expect.stringContaining("INSERT INTO inbox"),
+    outbox: expect.stringContaining("function sweep("),
+    "last-piece": expect.stringContaining("INSERT INTO reservations"),
+    queue: expect.stringContaining("function transport(int $consumers)"),
+    bank: expect.stringContaining("function guard("),
+    parked: expect.stringContaining("INSERT INTO parked"),
+  });
+});
 
 it("when the race is lost without overselling the visitor can start another shop", async () => {
   history.replaceState(null, "", "#mission-last-piece");
@@ -746,7 +775,7 @@ it("when the Polish visitor opens the default page all missions lead to the matc
   act(() => root.render(<Shop lang="pl" />));
   await tick(0);
   expect([...host.querySelectorAll(".guides a")].map(link => link.getAttribute("href"))).toEqual([
-    "#mission-saga", "#mission-twice", "#mission-last-piece", "#mission-queue", "#mission-bank", "#mission-parked",
+    "#mission-saga", "#mission-twice", "#mission-outbox", "#mission-last-piece", "#mission-queue", "#mission-bank", "#mission-parked",
   ]);
   act(() => {
     history.replaceState(null, "", "#mission-bank");

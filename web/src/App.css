@@ -100,13 +100,13 @@ small { color: var(--muted); display: block; font-size: .875rem; }
 .flow text { font-size: 21px; font-weight: bold; fill: var(--ink); text-anchor: middle; }
 .flow .health { font-size: 18px; fill: var(--good); }
 .flow .down .health { fill: var(--bad); }
-.flow .down rect, .flow .failed, .flow .gave_up { stroke: var(--bad); }
+.flow .down rect, .flow .failed, .flow .gave_up, .flow .worker_died { stroke: var(--bad); }
 .flow .duplicate_applied { stroke: var(--accent); }
 .broker rect { fill: var(--ink); stroke: none; }
 .broker text { fill: var(--paper); }
 .packet, .countdown circle { fill: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
-  .failed, .gave_up, .duplicate_applied { animation: flash .31s ease-out; }
+  .failed, .gave_up, .worker_died, .duplicate_applied { animation: flash .31s ease-out; }
 }
 @keyframes flash {
   from { stroke-width: 9; }

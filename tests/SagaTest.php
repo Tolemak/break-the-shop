@@ -156,6 +156,70 @@ final class SagaTest extends ShopTestCase
         self::assertSame(4900, $this->service(Ledger::class)->byOrder($shop)['order']['charged']);
     }
 
+    public function testWithoutTheOutboxAWorkerThatDiesLeavesAPaidOrderStuck(): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, crash: true, outbox: false);
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $this->work();
+        self::assertSame(0, $this->service(Outbox::class)->sweep(Service::Payment, 0));
+        $this->work();
+
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame(['stock_reserved', 4900], [$snapshot['orders'][0]['status'], $snapshot['orders'][0]['chargedCents']]);
+        self::assertFalse($snapshot['settled']);
+        self::assertSame(['published', 'delivered', 'handled', 'worker_died'], self::kinds($snapshot, 'ChargePayment'));
+        self::assertSame([], self::kinds($snapshot, 'PaymentCharged'));
+    }
+
+    public function testWithTheOutboxTheSweepSendsTheReplyOfADeadWorker(): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, crash: true);
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $this->work();
+        self::assertSame('stock_reserved', $this->api('GET', "/$shop")['orders'][0]['status']);
+        self::assertSame(1, $this->service(Outbox::class)->sweep(Service::Payment, 0));
+        $this->work();
+
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame(['completed', 4900], [$snapshot['orders'][0]['status'], $snapshot['orders'][0]['chargedCents']]);
+        self::assertTrue($snapshot['consistent']);
+        self::assertSame(['published', 'delivered', 'handled', 'worker_died'], self::kinds($snapshot, 'ChargePayment'));
+        self::assertSame(['published', 'delivered', 'handled'], self::kinds($snapshot, 'PaymentCharged'));
+    }
+
+    public function testADyingWorkerLosesNoReplyButThePayment(): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, ['shipping'], outbox: false);
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $this->work(4);
+        $this->breakShop($shop, ['shipping'], crash: true, outbox: false);
+        $this->work();
+
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame(['cancelled', 4900], [$snapshot['orders'][0]['status'], $snapshot['orders'][0]['refundedCents']]);
+        self::assertTrue($snapshot['consistent']);
+        self::assertNotContains('worker_died', array_column($snapshot['events'], 'kind'));
+    }
+
+    public function testWithoutTheOutboxNoReplyIsStored(): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, outbox: false);
+        $payment = $this->databases()->of(Service::Payment);
+        $payment->executeStatement("CREATE TRIGGER stored BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'stored'); END");
+        try {
+            $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+            $this->work();
+        } finally {
+            $payment->executeStatement('DROP TRIGGER stored');
+        }
+
+        self::assertSame('completed', $this->api('GET', "/$shop")['orders'][0]['status']);
+    }
+
     public function testABrokenReplyNeverReleasesPaidStock(): void
     {
         $shop = $this->openShop();

@@ -9,7 +9,7 @@ use App\Runtime\Service;
 final readonly class Faults implements \JsonSerializable
 {
     public const int POOL = 3;
-    private const array SWITCHES = ['bankTimeout', 'duplicates', 'slow', 'deduplication', 'atomicStock', 'breaker', 'admission', 'parking'];
+    private const array SWITCHES = ['bankTimeout', 'duplicates', 'slow', 'crash', 'deduplication', 'atomicStock', 'breaker', 'admission', 'parking', 'outbox'];
 
     /** @param array{inventory: bool, payment: bool, shipping: bool} $down */
     public function __construct(
@@ -17,11 +17,13 @@ final readonly class Faults implements \JsonSerializable
         public bool $bankTimeout = false,
         public bool $duplicates = false,
         public bool $slow = false,
+        public bool $crash = false,
         public bool $deduplication = true,
         public bool $atomicStock = true,
         public bool $breaker = true,
         public bool $admission = false,
         public bool $parking = false,
+        public bool $outbox = true,
         public int $consumers = 1,
     ) {
     }

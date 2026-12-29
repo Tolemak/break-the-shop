@@ -9,6 +9,7 @@ use App\Lab\Shop;
 use App\Lab\Shops;
 use App\Lab\Timeline;
 use App\Messages\Message;
+use App\Messages\PaymentCharged;
 use App\Messages\StepFailed;
 use Doctrine\DBAL\Connection;
 
@@ -55,7 +56,9 @@ final readonly class MessageRunner
             }
             $database->delete('parked', ['message_id' => $message->messageId]);
             $outcome = $effect($database, $prepared);
-            $this->outbox->store($service, $outcome->messages);
+            if ($faults->outbox) {
+                $this->outbox->store($service, $outcome->messages);
+            }
             $kind = match (true) {
                 !$repeated => EventKind::Handled,
                 $outcome->changed => EventKind::DuplicateApplied,
@@ -66,6 +69,11 @@ final readonly class MessageRunner
         });
         $this->delivery->finish($kind);
         $this->timeline->message($kind, $service, $message);
+        if ($faults->crash && array_any($messages, static fn (Message $reply): bool => $reply instanceof PaymentCharged)) {
+            $this->timeline->message(EventKind::WorkerDied, $service, $message);
+
+            return;
+        }
         $this->outbox->publish($service, $messages);
     }
 

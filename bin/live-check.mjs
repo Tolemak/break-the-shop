@@ -1,8 +1,8 @@
 const base = process.argv[2] ?? "http://127.0.0.1:8000";
 const none = {
   down: { inventory: false, payment: false, shipping: false },
-  bankTimeout: false, duplicates: false, slow: false,
-  deduplication: true, atomicStock: true, breaker: true, admission: false, parking: false,
+  bankTimeout: false, duplicates: false, slow: false, crash: false,
+  deduplication: true, atomicStock: true, breaker: true, admission: false, parking: false, outbox: true,
   consumers: 1,
 };
 
@@ -63,6 +63,28 @@ async function parked() {
   return passed;
 }
 
+async function workerDies(outbox) {
+  const { id } = await call("POST", "");
+  await call("PUT", `/${id}/faults`, { ...none, crash: true, outbox });
+  await call("POST", `/${id}/orders`, { quantity: 1 });
+  let snapshot;
+  let died = 0;
+  let deadline = Date.now() + 45_000;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    snapshot = await call("GET", `/${id}`);
+    if (!died && snapshot.events.some(({ kind }) => kind === "worker_died")) {
+      died = Date.now();
+      if (!outbox) deadline = died + 10_000;
+    }
+  } while (!snapshot.settled && Date.now() < deadline);
+  const [{ status, chargedCents }] = snapshot.orders;
+  const passed = died > 0 && chargedCents === 4900
+    && (outbox ? status === "completed" && snapshot.consistent : status === "stock_reserved" && !snapshot.settled);
+  console.log(`${passed ? "ok  " : "FAIL"} worker dies, ${outbox ? "outbox" : "no outbox"} ${JSON.stringify({ status, charged: chargedCents, died: died > 0 })}`);
+  return passed;
+}
+
 // The races need all three consumers free, so they run before the rest.
 const races = [
   await scenario("last piece, atomic", { consumers: 3 }, { charged: 4900, oversold: false, consistent: true }, 3, 1),
@@ -80,5 +102,7 @@ const results = await Promise.all([
   scenario("dead bank, breaker", { bankTimeout: true }, { status: "cancelled", refused: true, consistent: true }, 5),
   scenario("dead bank, no breaker", { bankTimeout: true, breaker: false }, { status: "cancelled", refused: false, consistent: true }, 5),
   parked(),
+  workerDies(false),
+  workerDies(true),
 ]);
 process.exit([...races, ...results].every(Boolean) ? 0 : 1);

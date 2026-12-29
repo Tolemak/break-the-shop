@@ -2,7 +2,7 @@
 
 [Polska wersja](README.pl.md)
 
-A small shop you are allowed to break. Six short missions show what goes wrong in a system built on message queues and what fixes it: double charges, a race for the last piece, a growing queue, a bank that stops answering. A free lab has all the switches, bursts of orders, live metrics and a trace of every order.
+A small shop you are allowed to break. Seven short missions show what goes wrong in a system built on message queues and what fixes it: double charges, a paid order that gets stuck, a race for the last piece, a growing queue, a bank that stops answering. A free lab has all the switches, bursts of orders, live metrics and a trace of every order.
 
 Symfony 8.2, RabbitMQ 4.4, React 19. Money, goods and customers are made up.
 
@@ -41,7 +41,7 @@ One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and e
 
 Ordering, inventory, payment and shipping each have their own worker, queue and SQLite file. They talk only through RabbitMQ. Every visitor gets a private shop for two hours, so nobody breaks yours.
 
-The broker, the queues, the parallel workers, the race for stock, the retries and the duplicates are real. The bank is a pause of 250 ms, or 400 ms and an error. A service that is "down" is a check in front of its handler, so one visitor's outage does not stop the others.
+The broker, the queues, the parallel workers, the race for stock, the retries and the duplicates are real. The bank is a pause of 250 ms, or 400 ms and an error. A service that is "down" is a check in front of its handler, so one visitor's outage does not stop the others. A worker that "dies" after the payment commits the charge and skips the reply. After a real crash RabbitMQ would also deliver the command again, but the inbox ignores the copy, so without the outbox the reply is still lost.
 
 ## Accepted trade-offs
 
@@ -70,4 +70,4 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-Tests: `vendor/bin/phpunit` and `npm --prefix web test`. `node bin/live-check.mjs` runs thirteen scenarios against a running shop. The API is described in [docs/contract.md](docs/contract.md).
+Tests: `vendor/bin/phpunit` and `npm --prefix web test`. `node bin/live-check.mjs` runs fifteen scenarios against a running shop. The API is described in [docs/contract.md](docs/contract.md).

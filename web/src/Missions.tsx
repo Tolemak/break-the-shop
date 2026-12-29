@@ -31,6 +31,7 @@ function result(id: Mission, shop: Snapshot, t: Messages, lang: string) {
     case "bank": return `${t.lostMs}: ${num(shop.bank.lostMs)} ms · ${t.rejected}: ${num(shop.bank.rejected)}`;
     case "last-piece": return `${t.sold}: ${num(shop.stock.sold)} · ${t.oversold}: ${num(shop.stock.oversold)}`;
     case "parked": return `${t.parked}: ${num(shop.parked.length)} · ${order ? t[order.status] : t.running}`;
+    case "outbox": return order && `${t[order.status]} · ${t.chargedCents}: ${money(order.chargedCents)}`;
     case "twice": return order && `${t.chargedCents}: ${money(order.chargedCents)} / ${money(order.totalCents)}`;
     case "saga": return order && `${t[order.status]} · ${t.refundedCents}: ${money(order.refundedCents)}`;
   }
