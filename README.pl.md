@@ -41,7 +41,7 @@ Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 mi
 
 Zamówienia, magazyn, płatności i wysyłka mają osobne procesy, kolejki i pliki SQLite. Rozmawiają tylko przez RabbitMQ. Każdy gość dostaje na dwie godziny własny sklep, więc nikt nie zepsuje Twojego.
 
-Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty są prawdziwe. Bank to pauza 250 ms albo 400 ms i błąd. Usługa „wyłączona” to warunek przed jej handlerem, dzięki czemu awaria jednego gościa nie zatrzymuje pozostałych. Proces, który „pada” po płatności, zatwierdza opłatę i pomija odpowiedź. Po prawdziwej awarii RabbitMQ doręczyłby też polecenie jeszcze raz, a dalszy ciąg zależy od inboxa. Przy włączonej „Ochronie przed duplikatami” kopia jest pomijana, więc bez outboxa odpowiedź i tak przepada. Przy wyłączonej kopia obciąża klienta drugi raz. Żeby to zobaczyć w laboratorium, włącz też „Powielanie wiadomości”.
+Kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty są prawdziwe. Bank i awarie są symulowane: [docs/simulation.pl.md](docs/simulation.pl.md).
 
 ## Świadome kompromisy
 
