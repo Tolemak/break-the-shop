@@ -258,20 +258,25 @@ final class SagaTest extends ShopTestCase
         self::assertTrue($snapshot['consistent']);
     }
 
-    #[TestWith([true, 4900, 1])]
-    #[TestWith([false, 9800, 2])]
-    public function testASecondDeliveryAfterTheCrashChargesAgainOnlyWithoutTheInbox(bool $deduplication, int $charged, int $deaths): void
+    #[TestWith([true, true, true, 4900, 1])]
+    #[TestWith([true, true, false, 4900, 1])]
+    #[TestWith([true, false, true, 9800, 2])]
+    #[TestWith([true, false, false, 9800, 2])]
+    #[TestWith([false, false, true, 4900, 1])]
+    #[TestWith([false, false, false, 4900, 1])]
+    public function testASecondDeliveryAfterTheCrashChargesAgainOnlyWithoutTheInbox(bool $duplicates, bool $deduplication, bool $outbox, int $charged, int $deaths): void
     {
         $shop = $this->openShop();
-        $this->breakShop($shop, crash: true, duplicates: true, deduplication: $deduplication);
+        $this->breakShop($shop, crash: true, duplicates: $duplicates, deduplication: $deduplication, outbox: $outbox);
         $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
         $this->work();
-        self::assertSame($deaths, $this->service(Outbox::class)->sweep(Service::Payment, 0));
+        self::assertSame($outbox ? $deaths : 0, $this->service(Outbox::class)->sweep(Service::Payment, 0));
         $this->work();
 
         $snapshot = $this->api('GET', "/$shop");
-        self::assertSame(['completed', $charged], [$snapshot['orders'][0]['status'], $snapshot['ledger']['chargedCents']]);
-        self::assertSame($deduplication, $snapshot['consistent']);
+        self::assertSame([$outbox ? 'completed' : 'stock_reserved', $charged], [$snapshot['orders'][0]['status'], $snapshot['ledger']['chargedCents']]);
+        self::assertSame($outbox, $snapshot['settled']);
+        self::assertSame($outbox && 4900 === $charged, $snapshot['consistent']);
         self::assertCount($deaths, array_keys(self::kinds($snapshot, 'ChargePayment'), 'worker_died', true));
     }
 

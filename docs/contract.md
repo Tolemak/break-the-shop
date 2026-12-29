@@ -12,7 +12,7 @@ The browser polls one endpoint. Every visitor works in a private shop, so one vi
 | POST | `/api/shops/{id}/bursts` | `{"size": 10, "quantity": 1}` (size 2 to 10, quantity 1 to 3) | 202, `Burst` |
 | PUT | `/api/shops/{id}/faults` | full `Faults` object | 200, `Faults` |
 | GET | `/api/shops/{id}/orders/{orderId}` | none | 200, `Trace`; 404 `order_not_found` |
-| POST | `/api/shops/{id}/parked/{messageId}` | `{"action": "retry"}` or `{"action": "discard"}` | 202, `{"messageId": "…"}`; 404 `message_not_found` |
+| POST | `/api/shops/{id}/parked/{messageId}` | `{"action": "retry"}` or `{"action": "discard"}` | 202, `{"messageId": "…"}`; 404 `message_not_found`; 503 `broker_unreachable` |
 
 Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds (both `GET` paths are limited per client address), `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
 
@@ -132,7 +132,7 @@ interface ParkedMessage {
 - `metrics` counts this shop's own deliveries. `queued` waits for a consumer, `delayed` waits for a retry or a slow queue, `running` is in a handler. `finished`, `failed` and the waiting times cover the last 60 seconds. Waiting is the time from being available to being picked up, so a planned delay does not count.
 - `bank` is the circuit breaker in the payment service. `lostMs` is the time workers spent waiting for a bank that did not answer.
 - `bursts` holds the last five, newest first. `durationMs` is null until every accepted order is final.
-- `parked` lists messages that ran out of retries while `parking` was on. Their orders wait, so `settled` stays false. `retry` sends the message again; `discard` gives up and lets the saga undo the order.
+- `parked` lists messages that ran out of retries while `parking` was on. Their orders wait, so `settled` stays false. `retry` sends the message again; `discard` gives up and lets the saga undo the order. With `outbox: false` nobody would send that decision later, so when RabbitMQ cannot be reached `discard` answers 503 `broker_unreachable` and the message stays parked.
 - `crash: true` with `outbox: false` leaves a paid order in `stock_reserved` for good, so `settled` stays false. With `outbox: true` the payment worker sends the stored reply within a few seconds and the order goes on.
 - `crash: true` with `deduplication: false` and a second delivery of `ChargePayment`, for example from `duplicates: true`, charges the customer twice. The outbox does not prevent that, the inbox does.
 - `PUT /faults` takes the full object, but a missing `crash` counts as false and a missing `outbox` as true, so a page loaded before they existed still works.

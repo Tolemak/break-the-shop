@@ -9,10 +9,15 @@ use App\Lab\EventKind;
 use App\Messages\ChargePayment;
 use App\Runtime\Databases;
 use App\Runtime\DeliveryError;
+use App\Runtime\Outbox;
 use App\Runtime\Parking;
 use App\Runtime\Service;
 use Pdo\Sqlite;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
+use Symfony\Component\Messenger\Exception\TransportException;
 use Symfony\Component\Messenger\Transport\Sender\SenderInterface;
 
 final class ObservabilityTest extends ShopTestCase
@@ -135,6 +140,42 @@ final class ObservabilityTest extends ShopTestCase
         self::assertTrue($snapshot['consistent']);
     }
 
+    #[TestWith(['retry', 'completed'])]
+    #[TestWith(['discard', 'cancelled'])]
+    public function testWithoutTheOutboxADiscardThatCannotBeSentKeepsTheMessageParked(string $next, string $status): void
+    {
+        [$shop, $messageId] = $this->park();
+        $this->breakShop($shop, parking: true, outbox: false);
+        $before = $this->service(Parking::class)->ofShop($shop);
+        $this->withoutTheBroker(fn (): array => $this->api('POST', "/$shop/parked/$messageId", ['action' => 'discard'], 503));
+
+        self::assertSame(['error' => 'broker_unreachable'], json_decode((string) $this->client->getResponse()->getContent(), true));
+        self::assertSame($before, $this->service(Parking::class)->ofShop($shop));
+        self::assertSame('stock_reserved', $this->api('GET', "/$shop")['orders'][0]['status']);
+        self::assertSame(0, (int) $this->databases()->of(Service::Payment)->fetchOne('SELECT COUNT(*) FROM inbox'));
+
+        $this->api('POST', "/$shop/parked/$messageId", ['action' => $next], 202);
+        $this->work();
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame([$status, []], [$snapshot['orders'][0]['status'], $snapshot['parked']]);
+        self::assertTrue($snapshot['consistent']);
+    }
+
+    #[TestWith(['discard', true, 'cancelled'])]
+    #[TestWith(['retry', true, 'completed'])]
+    #[TestWith(['retry', false, 'completed'])]
+    public function testAStoredDecisionWaitsForTheBroker(string $action, bool $outbox, string $status): void
+    {
+        [$shop, $messageId] = $this->park();
+        $this->breakShop($shop, parking: true, outbox: $outbox);
+        $this->withoutTheBroker(fn (): array => $this->api('POST', "/$shop/parked/$messageId", ['action' => $action], 202));
+        self::assertSame([], $this->service(Parking::class)->ofShop($shop));
+        self::assertSame(1, $this->service(Outbox::class)->sweep(Service::Payment, 0));
+        $this->work();
+
+        self::assertSame($status, $this->api('GET', "/$shop")['orders'][0]['status']);
+    }
+
     public function testALateCopyThatSucceedsClearsTheParkedMessage(): void
     {
         $shop = $this->openShop();
@@ -157,6 +198,19 @@ final class ObservabilityTest extends ShopTestCase
         $other = $this->openShop();
         self::assertSame(['error' => 'message_not_found'], $this->api('POST', "/$other/parked/$messageId", ['action' => 'discard'], 404));
         self::assertCount(1, $this->service(Parking::class)->ofShop($shop));
+    }
+
+    /** @param \Closure(): mixed $action */
+    private function withoutTheBroker(\Closure $action): void
+    {
+        $dispatcher = $this->service(EventDispatcherInterface::class, 'event_dispatcher');
+        $fail = static fn () => throw new TransportException('The broker is down');
+        $dispatcher->addListener(SendMessageToTransportsEvent::class, $fail);
+        try {
+            $action();
+        } finally {
+            $dispatcher->removeListener(SendMessageToTransportsEvent::class, $fail);
+        }
     }
 
     /** @return array{string, string} */

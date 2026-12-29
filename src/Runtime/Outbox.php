@@ -53,14 +53,27 @@ final readonly class Outbox
         }
     }
 
-    /** @param list<Message> $messages */
-    public function publishOrLeave(Service $sender, array $messages): void
+    /**
+     * @param list<Message> $messages
+     *
+     * @return bool false when a message was neither sent nor stored, so nobody will send it later
+     */
+    public function publishOrLeave(Service $sender, array $messages): bool
     {
         try {
             $this->publish($sender, $messages);
+
+            return true;
         } catch (ExceptionInterface $exception) {
-            $this->logger->error('Broker unreachable, the worker will send the messages later', ['exception' => $exception]);
+            $this->logger->error('Broker unreachable, the worker will send the stored messages later', ['exception' => $exception]);
         }
+
+        return array_all($messages, fn (Message $message): bool => $this->holds($sender, $message));
+    }
+
+    private function holds(Service $sender, Message $message): bool
+    {
+        return false !== $this->databases->of($sender)->fetchOne('SELECT 1 FROM outbox WHERE message_id = ?', [$message->messageId]);
     }
 
     public function sweep(Service $sender, float $olderThanSeconds): int

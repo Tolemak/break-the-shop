@@ -10,6 +10,7 @@ use App\Lab\Shops;
 use App\Lab\SnapshotReader;
 use App\Ordering\Bursts;
 use App\Ordering\Orders;
+use App\Runtime\BrokerUnreachable;
 use App\Runtime\Parking;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -110,11 +111,15 @@ final readonly class ShopController
     public function parked(string $id, string $messageId, Request $request): JsonResponse
     {
         return $this->act($id, $request, function (Shop $shop, array $input) use ($messageId): JsonResponse {
-            $done = match ($input['action'] ?? null) {
-                'retry' => $this->parking->retry($shop->id, $messageId),
-                'discard' => $this->parking->discard($shop->id, $messageId),
-                default => null,
-            };
+            try {
+                $done = match ($input['action'] ?? null) {
+                    'retry' => $this->parking->retry($shop->id, $messageId),
+                    'discard' => $this->parking->discard($shop->id, $messageId),
+                    default => null,
+                };
+            } catch (BrokerUnreachable) {
+                return $this->error('broker_unreachable', 503);
+            }
 
             return match ($done) {
                 null => $this->error('invalid_input', 422),

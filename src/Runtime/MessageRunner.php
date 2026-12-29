@@ -100,6 +100,11 @@ final readonly class MessageRunner
         return $failure;
     }
 
+    public function takeBack(Connection $database, Message $message): void
+    {
+        $database->delete('inbox', ['message_id' => $message->messageId, 'state' => self::ABANDONED]);
+    }
+
     private function claim(Connection $database, Message $message, string $state): bool
     {
         return 1 === $database->executeStatement(

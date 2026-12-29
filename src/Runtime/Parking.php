@@ -38,6 +38,7 @@ final readonly class Parking
         });
     }
 
+    /** @throws BrokerUnreachable when the shop has no outbox and the failure could not be sent, the message stays parked */
     public function discard(string $shopId, string $messageId): bool
     {
         return $this->take($shopId, $messageId, $this->runner->giveUp(...));
@@ -50,14 +51,18 @@ final readonly class Parking
         if (null === $parked) {
             return false;
         }
-        [$service, $message] = $parked;
+        [$service, $message, $row] = $parked;
         [$taken, $next] = $this->databases->of($service)->transactional(static function (Connection $database) use ($service, $message, $decide): array {
             $taken = 1 === $database->delete('parked', ['message_id' => $message->messageId]);
 
             return [$taken, $taken ? $decide($database, $service, $message) : null];
         });
-        if (null !== $next) {
-            $this->outbox->publishOrLeave($service, [$next]);
+        if (null !== $next && !$this->outbox->publishOrLeave($service, [$next])) {
+            $this->databases->of($service)->transactional(function (Connection $database) use ($message, $row): void {
+                $this->runner->takeBack($database, $message);
+                $database->insert('parked', $row);
+            });
+            throw new BrokerUnreachable();
         }
 
         return $taken;
@@ -87,13 +92,13 @@ final readonly class Parking
         return $parked;
     }
 
-    /** @return array{Service, Message}|null */
+    /** @return array{Service, Message, array<string, mixed>}|null */
     private function find(string $shopId, string $messageId): ?array
     {
         foreach (Service::cases() as $service) {
             $row = $this->databases->of($service)->fetchAssociative('SELECT * FROM parked WHERE shop_id = ? AND message_id = ?', [$shopId, $messageId]);
             if (false !== $row) {
-                return [$service, Message::decode((string) $row['class'], (string) $row['body'])];
+                return [$service, Message::decode((string) $row['class'], (string) $row['body']), $row];
             }
         }
 
