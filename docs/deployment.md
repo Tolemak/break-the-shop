@@ -16,6 +16,6 @@ One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and e
 {"status":"unavailable","failed":["payment","rabbitmq"]}
 ```
 
-Each worker refreshes its own file in `DATA_DIR` every few seconds, also when it is idle, and before every message it sends, so long work does not look like death. It counts as dead after 60 seconds of silence. The container touches `WEB_START_FILE` each time the web server starts. Only worker files newer than that count, and for the first minute the 503 says `starting` instead of `unavailable`. Without a valid start file the 503 names `web`. A deployment can wait for the 200.
+Each worker refreshes its own file in `DATA_DIR` every few seconds, also when it is idle, and before every message it sends, so long work does not look like death. It counts as dead after 60 seconds of silence. The container touches `WEB_START_FILE` each time the web server starts. Only worker files newer than that count, and for the first minute the 503 says `starting` instead of `unavailable`. Without a valid start file the 503 names `web`. A start file or worker file dated more than 5 seconds ahead is not valid; less than that is accepted as a small clock correction. A deployment can wait for the 200.
 
 The read limit covers `GET /ready` too. Over the limit it answers 429 with `Retry-After` in seconds, which says nothing about the workers.

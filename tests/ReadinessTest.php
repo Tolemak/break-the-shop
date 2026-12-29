@@ -100,6 +100,17 @@ final class ReadinessTest extends TestCase
         self::assertSame(['status' => 'unavailable', 'failed' => ['web']], $this->report(startedAgo: $startedAgo));
     }
 
+    /** @param list<string> $failed */
+    #[TestWith([5, 'starting', self::WORKERS])]
+    #[TestWith([-4, 'ok', []])]
+    public function testToleratesAStartMarkerThreeSecondsAhead(int $workerAge, string $status, array $failed): void
+    {
+        $this->beat('payment', $workerAge);
+        $this->beat('pool-1', $workerAge);
+
+        self::assertSame(['status' => $status, 'failed' => $failed], $this->report(startedAgo: -3));
+    }
+
     public function testAWorkerStillSilentAMinuteAfterTheStartIsAFailure(): void
     {
         $this->beat('payment', 5);
