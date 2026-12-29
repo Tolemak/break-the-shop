@@ -10,7 +10,3 @@ export function initialTheme(stored: string | null, prefersDark: boolean): Theme
   }
   return prefersDark ? "dark" : "light";
 }
-
-export function otherTheme(theme: Theme): Theme {
-  return theme === "dark" ? "light" : "dark";
-}

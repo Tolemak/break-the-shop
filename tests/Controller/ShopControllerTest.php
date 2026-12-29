@@ -81,4 +81,39 @@ final class ShopControllerTest extends ShopTestCase
         self::assertSame(['error' => 'too_many_requests'], $this->api('POST', "/$shop/orders", ['quantity' => 1], 429));
         self::assertSame(['error' => 'too_many_requests'], $this->api('PUT', "/$shop/faults", ['down' => ['inventory' => false, 'payment' => false, 'shipping' => false], 'duplicates' => false, 'slow' => false, 'deduplication' => true], 429));
     }
+
+    public function testLimitsReadsForEachVisitor(): void
+    {
+        $shop = $this->openShop();
+        for ($i = 0; $i < 30; ++$i) {
+            $this->api('GET', "/$shop");
+        }
+
+        self::assertSame(['error' => 'too_many_requests'], $this->api('GET', "/$shop", status: 429));
+        self::assertGreaterThan(0, (int) $this->client->getResponse()->headers->get('Retry-After'));
+        $this->api('GET', "/$shop/orders/00000000-0000-4000-8000-000000000000", status: 429);
+        $this->client->setServerParameter('REMOTE_ADDR', '198.51.100.7');
+        $this->api('GET', "/$shop");
+    }
+
+    #[TestWith(['127.0.0.1', 201])]
+    #[TestWith(['192.0.2.1', 429])]
+    public function testBelievesAForwardedAddressOnlyFromATrustedProxy(string $proxy, int $secondVisitor): void
+    {
+        $_SERVER['TRUSTED_PROXIES'] = $_ENV['TRUSTED_PROXIES'] = $proxy;
+        try {
+            self::ensureKernelShutdown();
+            $this->client = self::createClient();
+            $this->client->disableReboot();
+            for ($i = 0; $i < 5; ++$i) {
+                $this->client->request('POST', '/api/shops', server: ['HTTP_X_FORWARDED_FOR' => '203.0.113.1']);
+                self::assertResponseStatusCodeSame(201);
+            }
+
+            $this->client->request('POST', '/api/shops', server: ['HTTP_X_FORWARDED_FOR' => '203.0.113.2']);
+            self::assertResponseStatusCodeSame($secondVisitor);
+        } finally {
+            unset($_SERVER['TRUSTED_PROXIES'], $_ENV['TRUSTED_PROXIES']);
+        }
+    }
 }

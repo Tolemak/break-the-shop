@@ -18,6 +18,12 @@ docker compose up --build
 
 Potem otwórz `http://localhost:8080`. Inny port ustawia zmienna `PORT`.
 
+## Wdrożenie
+
+Port nasłuchuje tylko na `127.0.0.1`, więc postaw przed nim reverse proxy i ustaw `TRUSTED_PROXIES=private_ranges`. Proxy musi ustawiać `X-Forwarded-For`. Bez tej zmiennej każdy gość ma adres proxy, więc wszyscy dzielą jeden limit żądań.
+
+Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 minut, a każdy sklep przyjmuje 40 działań na minutę. Limity CPU w `compose.yaml` sumują się do 0,92 rdzenia.
+
 ## Jak to działa
 
 | Część | Co robi | Gdzie |
@@ -25,7 +31,7 @@ Potem otwórz `http://localhost:8080`. Inny port ustawia zmienna `PORT`.
 | Saga | Zamówienie wybiera następne polecenie i drogę powrotną | `src/Ordering/Order.php` |
 | Outbox | Odpowiedź zapisuje się w tej samej transakcji co skutek, dopiero potem wychodzi | `src/Runtime/Outbox.php` |
 | Inbox | Wiadomość o znanym id nie działa drugi raz | `src/Runtime/MessageRunner.php` |
-| Ponowienia | Po 1, 2 i 4 sekundach, potem krok jest porzucany; cofanie ponawia się do skutku | `src/Runtime/RetryPolicy.php` |
+| Ponowienia | Po 1, 2 i 4 sekundach, potem krok jest porzucany; cofanie ponawia się do skutku, najrzadziej co 64 sekundy | `src/Runtime/RetryPolicy.php` |
 | Martwe wiadomości | Wiadomość bez dalszych prób może poczekać na człowieka, który ją ponowi albo odrzuci | `src/Runtime/Parking.php` |
 | Bezpiecznik | Po trzech nieudanych wywołaniach bank ma cztery sekundy spokoju, potem decyduje jedna próba | `src/Payment/Breaker.php` |
 | Atomowa rezerwacja | Sprawdzenie i zajęcie towaru to jedno zapytanie, więc równoległe procesy nie sprzedadzą tej samej sztuki | `src/Inventory/Stock.php` |
@@ -42,6 +48,7 @@ Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty s
 - SQLite zamiast serwera bazy: cztery osobne magazyny danych bez dodatkowej pamięci na małym VPS.
 - Strona odpytuje API co 700 ms, zamiast trzymać otwarte połączenie, bo VPS ma jeden rdzeń.
 - Wszyscy goście korzystają z tych samych sześciu procesów, więc duża fala w jednym sklepie może na kilka sekund spowolnić inny. Skracają to limity wielkości fali, liczby zamówień i żądań.
+- Martwy bank zatrzymuje proces na czekaniu najwyżej 20 razy na 10 minut dla jednego sklepu. Potem wywołania tego sklepu kończą się błędem od razu, więc jego ponowienia nie blokują innych.
 - Dwie kopie płatności obsłużone w tej samej chwili mogą obie dotrzeć do banku, zanim którakolwiek zostanie zapisana. Księga i tak obciąża raz, a prawdziwy bank dostałby id wiadomości jako klucz idempotencji.
 - Zaparkowane wiadomości leżą w SQLite, a nie w kolejce martwych listów RabbitMQ, bo kolejki nie da się przeszukać po sklepie.
 - Obserwator czyta wszystkie cztery bazy, żeby narysować stronę. Usługi nigdy nie czytają cudzych.

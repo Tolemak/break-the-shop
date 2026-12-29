@@ -12,7 +12,6 @@ export function TraceView({ api, selected, pick, lang }: {
   const orders = api.shop!.orders;
   const order = orders.find(item => item.id === selected) ?? orders[0];
   const t = MESSAGES[lang];
-  const final = order?.status === "completed" || order?.status === "cancelled";
   return <section>
     <h2>{t.trace}</h2>
     {!order ? t.empty : <>
@@ -21,7 +20,7 @@ export function TraceView({ api, selected, pick, lang }: {
           {orders.map(item => <option key={item.id} value={item.id}>#{item.number.toLocaleString(lang)} · {t[item.status]}</option>)}
         </select>
       </label>
-      <Details key={order.id} id={order.id} load={api.trace} refresh={final ? null : api.shop} lang={lang} />
+      <Details key={order.id} id={order.id} load={api.trace} refresh={api.shop} lang={lang} />
     </>}
   </section>;
 }
@@ -31,6 +30,7 @@ function Details({ id, load, refresh, lang }: {
 }) {
   const [data, setData] = useState<(Trace & { receivedAt: number }) | null>();
   const request = useRef<() => void>(() => {});
+  const complete = useRef(false);
   const t = MESSAGES[lang];
   useEffect(() => {
     let cancel: (() => void) | undefined;
@@ -58,18 +58,22 @@ function Details({ id, load, refresh, lang }: {
         controller.abort();
       };
       load(id, signal).then(value => {
-        if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
+        if (signal.aborted) return;
+        complete.current = (value.order.status === "completed" || value.order.status === "cancelled") &&
+          value.spans.every(span => span.finishedAt !== null);
+        setData({ ...value, receivedAt: Date.now() });
       }).catch(() => {
         if (!signal.aborted) setData(null);
       }).finally(() => {
         if (!signal.aborted) finish();
       });
     }
+    complete.current = false;
     request.current = fetchTrace;
     return () => cancel?.();
   }, [id, load]);
   useEffect(() => {
-    request.current();
+    if (!complete.current) request.current();
   }, [id, load, refresh]);
   if (!data) return <p role="status">{data === null ? t.traceError : t.loading}</p>;
   const num = (n: number) => n.toLocaleString(lang);

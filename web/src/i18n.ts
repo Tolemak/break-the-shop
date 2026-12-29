@@ -359,7 +359,3 @@ export function initialLang(stored: string | null, browser: readonly string[]): 
   const preferred = browser.map((tag) => tag.slice(0, 2).toLowerCase()).find(isLang);
   return preferred ?? "pl";
 }
-
-export function otherLang(lang: Lang): Lang {
-  return lang === "pl" ? "en" : "pl";
-}

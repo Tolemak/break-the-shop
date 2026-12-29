@@ -14,7 +14,7 @@ The browser polls one endpoint. Every visitor works in a private shop, so one vi
 | GET | `/api/shops/{id}/orders/{orderId}` | none | 200, `Trace`; 404 `order_not_found` |
 | POST | `/api/shops/{id}/parked/{messageId}` | `{"action": "retry"}` or `{"action": "discard"}` | 202, `{"messageId": "…"}`; 404 `message_not_found` |
 
-Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds, `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
+Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds (both `GET` paths are limited per client address), `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
 
 ## Snapshot
 
@@ -138,7 +138,7 @@ interface ParkedMessage {
 | Field | Kind | Effect |
 |---|---|---|
 | `down.*` | fault | The service refuses every message |
-| `bankTimeout` | fault | Every call to the bank hangs for 400 ms, then fails |
+| `bankTimeout` | fault | Every call to the bank fails after hanging for 400 ms; past 20 hung calls in 10 minutes a shop's calls fail at once |
 | `duplicates` | fault | Every message is sent twice |
 | `slow` | fault | Every message waits 2.5 s before delivery |
 | `deduplication` | protection | A message with a known id is not applied again |

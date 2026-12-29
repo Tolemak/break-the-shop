@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialLang, isLang, LANGS, MESSAGES, otherLang } from "./i18n.ts";
+import { initialLang, isLang, LANGS, MESSAGES } from "./i18n.ts";
 
 describe("i18n", () => {
   it("prefers the stored language", () => {
@@ -11,9 +11,7 @@ describe("i18n", () => {
     expect(initialLang("xx", ["de-DE"])).toBe("pl");
   });
 
-  it("toggles and validates", () => {
-    expect(otherLang("pl")).toBe("en");
-    expect(otherLang("en")).toBe("pl");
+  it("validates", () => {
     expect(isLang("pl")).toBe(true);
     expect(isLang("de")).toBe(false);
   });

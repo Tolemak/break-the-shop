@@ -13,6 +13,7 @@ x-app: &app
   init: true
   environment: &environment
     MESSENGER_DSN: phpamqplib://${RABBITMQ_USER:-shop}:${RABBITMQ_PASSWORD:-shop}@rabbitmq:5672/%2f/shop
+    # Behind a reverse proxy set this, or all visitors share one request limit. See the README.
     TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
   volumes:
     - data:/data
@@ -24,10 +25,11 @@ x-app: &app
   cap_drop:
     - ALL
 
+# The CPU limits add up to 0.92, so a one core host keeps some for other services.
 x-worker: &worker
   <<: *app
   mem_limit: 40m
-  cpus: 0.5
+  cpus: 0.07
   pids_limit: 32
 
 services:
@@ -39,6 +41,7 @@ services:
     ports:
       - "127.0.0.1:${PORT:-8080}:8080"
     mem_limit: 96m
+    cpus: 0.3
     pids_limit: 64
     healthcheck:
       test: ["CMD", "php", "-r", "exit(false === @file_get_contents('http://127.0.0.1:8080/health') ? 1 : 0);"]
@@ -93,13 +96,14 @@ services:
     volumes:
       - broker:/var/lib/rabbitmq
     mem_limit: 160m
-    cpus: 0.5
+    cpus: 0.2
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      # rabbitmq-diagnostics starts a second Erlang node, which costs seconds of CPU on every check.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5672"]
       interval: 10s
       timeout: 10s
       retries: 10
-      start_period: 20s
+      start_period: 60s
 
 volumes:
   broker:

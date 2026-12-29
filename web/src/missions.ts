@@ -68,6 +68,8 @@ export function detect(id: Mission, shop: Snapshot | null, { start, before }: Ru
   const burst = shop.bursts[0];
   if (id === "parked" && !before && shop.parked.length) return "damage";
   if (!shop.settled) return "waiting";
+  // A second copy of the payment may still be on its way after the order is done.
+  if (id === "twice" && (shop.metrics.payment.queued || shop.metrics.payment.running)) return "waiting";
   if (id === "queue" || id === "bank" || id === "last-piece") {
     if (!burst || burst.id === start.bursts[0]?.id || burst.durationMs === null) return "waiting";
   } else if (!order || (id !== "parked" && order.id === start.orders[0]?.id)) return "waiting";
