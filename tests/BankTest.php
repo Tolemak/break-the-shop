@@ -5,33 +5,79 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Payment\Bank;
+use App\Runtime\Databases;
+use App\Runtime\Service;
 use App\Runtime\StepRefused;
-use PHPUnit\Framework\TestCase;
-use Symfony\Component\RateLimiter\RateLimiterFactory;
-use Symfony\Component\RateLimiter\Storage\InMemoryStorage;
 
-final class BankTest extends TestCase
+final class BankTest extends ShopTestCase
 {
-    public function testADeadBankHoldsAWorkerOnlyAFewTimesForOneShop(): void
-    {
-        $bank = new Bank(0, 100, new RateLimiterFactory(['id' => 'bank_hang', 'policy' => 'sliding_window', 'limit' => 2, 'interval' => '1 minute'], new InMemoryStorage()));
+    /** @var list<int> */
+    private array $pauses = [];
 
-        self::assertGreaterThanOrEqual(200, $first = self::hang($bank, 'one', 2));
-        self::assertLessThan(100, self::hang($bank, 'one', 10), "waited $first ms before");
-        self::assertGreaterThanOrEqual(100, self::hang($bank, 'two', 1));
+    public function testAllWorkersShareTheWaitsOfOneShop(): void
+    {
+        $banks = [$this->bank(), $this->bank()];
+        for ($call = 0; $call < 30; ++$call) {
+            $this->hang($banks[$call % 2], 'one');
+        }
+        self::assertSame(array_fill(0, 20, 400_000), $this->pauses);
+
+        $this->hang($banks[0], 'two');
+        self::assertCount(21, $this->pauses);
     }
 
-    private static function hang(Bank $bank, string $shop, int $calls): float
+    public function testAWaitCountsForTenMinutes(): void
     {
-        $started = hrtime(true);
-        for ($call = 0; $call < $calls; ++$call) {
-            try {
-                $bank->call($shop, true);
-                self::fail('A hanging bank answered');
-            } catch (StepRefused) {
-            }
+        $bank = $this->bank();
+        for ($call = 0; $call < 21; ++$call) {
+            $this->hang($bank, 'one');
         }
+        self::assertCount(20, $this->pauses);
 
-        return (hrtime(true) - $started) / 1e6;
+        $age = 'UPDATE bank_waits SET started_at = started_at - CAST(? AS INTEGER)';
+        $this->databases()->of(Service::Payment)->executeStatement($age, [540_000]);
+        $this->hang($bank, 'one');
+        self::assertCount(20, $this->pauses);
+
+        $this->databases()->of(Service::Payment)->executeStatement($age, [60_000]);
+        $this->hang($bank, 'one');
+        self::assertCount(21, $this->pauses);
+    }
+
+    public function testTheWaitsAreRemovedWithTheShop(): void
+    {
+        $this->hang($this->bank(), 'one');
+        $this->hang($this->bank(), 'two');
+        $this->databases()->forget('one');
+
+        self::assertSame(['two'], $this->databases()->of(Service::Payment)->fetchFirstColumn('SELECT shop_id FROM bank_waits'));
+    }
+
+    public function testAHealthyBankOnlyTakesItsTimeToAnswer(): void
+    {
+        $this->bank()->call('one', false);
+
+        self::assertSame([250_000], $this->pauses);
+    }
+
+    /** Has its own connection, like a worker in its own container */
+    private function bank(): Bank
+    {
+        $directory = static::getContainer()->getParameter('shop.data_dir');
+        self::assertIsString($directory);
+
+        return new Bank(250, 400, new Databases($directory), function (int $microseconds): void {
+            $this->pauses[] = $microseconds;
+        });
+    }
+
+    private function hang(Bank $bank, string $shop): void
+    {
+        try {
+            $bank->call($shop, true);
+        } catch (StepRefused) {
+            return;
+        }
+        self::fail('A hanging bank answered');
     }
 }

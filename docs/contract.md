@@ -138,7 +138,7 @@ interface ParkedMessage {
 | Field | Kind | Effect |
 |---|---|---|
 | `down.*` | fault | The service refuses every message |
-| `bankTimeout` | fault | Every call to the bank fails after hanging for 400 ms; past 20 hung calls in 10 minutes a shop's calls fail at once |
+| `bankTimeout` | fault | Every call to the bank fails after hanging for 400 ms; past 20 hung calls in 10 minutes, counted across all workers, a shop's calls fail at once |
 | `duplicates` | fault | Every message is sent twice |
 | `slow` | fault | Every message waits 2.5 s before delivery |
 | `deduplication` | protection | A message with a known id is not applied again |

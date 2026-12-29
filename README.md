@@ -48,7 +48,7 @@ The broker, the queues, the parallel workers, the race for stock, the retries an
 - SQLite instead of a database server: four isolated stores with no extra memory on a small VPS.
 - The page polls every 700 ms instead of keeping a connection open, because the VPS has one core.
 - All visitors share the six workers, so a big burst in one shop can slow another one down for a few seconds. Burst size, order count and request limits keep that short.
-- A dead bank keeps a worker waiting at most 20 times in 10 minutes for one shop. After that the shop's calls fail at once, so its retries cannot block the others.
+- A dead bank keeps the workers waiting at most 20 times in 10 minutes for one shop, counted for all of them together. After that the shop's calls fail at once, so its retries cannot block the others.
 - Two copies of a payment handled at the same moment can both reach the bank before either is recorded. The ledger still charges once; a real bank would get the message id as an idempotency key.
 - Parked messages are kept in SQLite, not in a RabbitMQ dead letter queue, because a queue cannot be searched by shop.
 - The observer reads all four stores to draw the page. The services never read each other's.

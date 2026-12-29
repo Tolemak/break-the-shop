@@ -50,6 +50,8 @@ final readonly class SnapshotReader
         $shopId = $shop->id;
         $events = $this->timeline->since($shopId, $after);
         $placed = $this->orders->ofShop($shopId);
+        // Between the orders and the ledger: a copy that ends during the read is then still running here or already charged there.
+        $metrics = $this->deliveries->metrics($shopId);
         $known = array_flip(array_map(static fn (array $row): string => $row['order']->id, $placed));
         $reservations = array_intersect_key($this->stock->byOrder($shopId), $known);
         $payments = array_intersect_key($this->ledger->byOrder($shopId), $known);
@@ -97,7 +99,7 @@ final readonly class SnapshotReader
             'orders' => $orders,
             'events' => $events,
             'cursor' => [] === $events ? $after : (int) $events[array_key_last($events)]['seq'],
-            'metrics' => $this->deliveries->metrics($shopId),
+            'metrics' => $metrics,
             'bank' => $this->breaker->read($shopId, $shop->faults->breaker),
             'bursts' => $this->bursts->ofShop($shopId),
             'parked' => $this->parking->ofShop($shopId),

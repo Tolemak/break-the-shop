@@ -20,12 +20,12 @@ async function scenario(name, faults, expected, orders = 1, stock = 20) {
     ? call("POST", `/${id}/bursts`, { size: orders, quantity: 1 })
     : call("POST", `/${id}/orders`, { quantity: 1 }));
   let snapshot;
+  let working;
   do {
     await new Promise((resolve) => setTimeout(resolve, 700));
     snapshot = await call("GET", `/${id}`);
-  } while (!snapshot.settled && Date.now() - started < 45_000);
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  snapshot = await call("GET", `/${id}`);
+    working = Object.values(snapshot.metrics).some(({ queued, running }) => queued + running > 0);
+  } while ((!snapshot.settled || working) && Date.now() - started < 45_000);
   const actual = {
     status: [...new Set(snapshot.orders.map((order) => order.status))].join(),
     charged: snapshot.ledger.chargedCents,

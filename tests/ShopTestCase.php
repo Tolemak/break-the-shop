@@ -30,7 +30,7 @@ abstract class ShopTestCase extends WebTestCase
         self::assertIsString($directory);
         foreach (glob($directory.'/*.sqlite') ?: [] as $file) {
             $database = new \PDO('sqlite:'.$file);
-            foreach (['orders', 'reservations', 'entries', 'shipments', 'saga_steps', 'bursts', 'breakers', 'parked', 'inbox', 'outbox', 'timeline', 'deliveries', 'shops'] as $table) {
+            foreach (['orders', 'reservations', 'entries', 'shipments', 'saga_steps', 'bursts', 'breakers', 'bank_waits', 'parked', 'inbox', 'outbox', 'timeline', 'deliveries', 'shops'] as $table) {
                 $found = $database->query("SELECT 1 FROM sqlite_master WHERE name = '$table'");
                 if (false !== $found && false !== $found->fetch()) {
                     $database->exec('DELETE FROM '.$table);
