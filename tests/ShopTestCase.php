@@ -28,6 +28,7 @@ abstract class ShopTestCase extends WebTestCase
         $this->service(CacheItemPoolInterface::class, 'cache.rate_limiter')->clear();
         $directory = static::getContainer()->getParameter('shop.data_dir');
         self::assertIsString($directory);
+        array_map(unlink(...), glob($directory.'/*.alive') ?: []);
         foreach (glob($directory.'/*.sqlite') ?: [] as $file) {
             $database = new \PDO('sqlite:'.$file);
             foreach (['orders', 'reservations', 'entries', 'shipments', 'saga_steps', 'bursts', 'breakers', 'bank_waits', 'parked', 'inbox', 'outbox', 'timeline', 'deliveries', 'shops'] as $table) {

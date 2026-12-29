@@ -24,6 +24,14 @@ The port listens on `127.0.0.1` only, so put a reverse proxy in front of it and 
 
 One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and each shop takes 40 actions a minute. The CPU limits in `compose.yaml` add up to 0.92 of a core.
 
+`GET /health` only says that the web server answers. Point a monitor at `GET /ready`, which also checks the six workers and RabbitMQ. It answers 200, or 503 with the names of what does not work:
+
+```json
+{"status":"unavailable","failed":["payment","rabbitmq"]}
+```
+
+Each worker refreshes its own file in `DATA_DIR` every few seconds, also when it is idle, and counts as dead after 60 seconds of silence. After the web server starts, only files refreshed since then count, and for the first minute the 503 says `starting` instead of `unavailable`. A deployment can wait for the 200.
+
 ## How it works
 
 | Part | What it does | Where |
@@ -37,6 +45,7 @@ One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and e
 | Atomic reservation | Checking and taking stock is one statement, so parallel workers cannot sell the same piece | `src/Inventory/Stock.php` |
 | Competing consumers | A shop can move inventory and payment from one worker to three | `src/Runtime/Service.php` |
 | Admission control | With five orders in progress the next one is turned away at the door | `src/Ordering/Orders.php` |
+| Readiness | Every worker leaves a sign of life, so a dead one is noticed even when nobody orders | `src/Runtime/Readiness.php` |
 | Tracing | Every delivery is recorded with its cause, waiting time, work time and worker | `src/Lab/Deliveries.php` |
 
 Ordering, inventory, payment and shipping each have their own worker, queue and SQLite file. They talk only through RabbitMQ. Every visitor gets a private shop for two hours, so nobody breaks yours.

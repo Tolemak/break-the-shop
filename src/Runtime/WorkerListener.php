@@ -30,6 +30,7 @@ final class WorkerListener
         private readonly CurrentDelivery $delivery,
         private readonly Parking $parking,
         private readonly Shops $shops,
+        private readonly Heartbeats $heartbeats,
     ) {
     }
 
@@ -88,5 +89,6 @@ final class WorkerListener
                 $this->outbox->sweep($service, self::SWEEP_AGE);
             }
         }
+        $this->heartbeats->beat();
     }
 }

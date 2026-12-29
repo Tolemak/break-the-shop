@@ -6,6 +6,8 @@ parameters:
     shop.bank_timeout_ms: 400
     shop.race_ms: 150
     shop.lifetime_seconds: 7200
+    shop.workers: [ordering, inventory, payment, shipping, pool-1, pool-2]
+    env(APACHE_PID_FILE): ''
     env(DATA_DIR): '%kernel.project_dir%/var/data'
     env(TRUSTED_PROXIES): ''
     env(WORKER_NAME): 'worker'

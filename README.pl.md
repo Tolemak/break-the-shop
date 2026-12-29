@@ -24,6 +24,14 @@ Port nasłuchuje tylko na `127.0.0.1`, więc postaw przed nim reverse proxy i us
 
 Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 minut, a każdy sklep przyjmuje 40 działań na minutę. Limity CPU w `compose.yaml` sumują się do 0,92 rdzenia.
 
+`GET /health` mówi tylko, że serwer WWW odpowiada. Monitoring skieruj na `GET /ready`, które sprawdza też sześć procesów i RabbitMQ. Odpowiada 200 albo 503 z nazwami tego, co nie działa:
+
+```json
+{"status":"unavailable","failed":["payment","rabbitmq"]}
+```
+
+Każdy proces co kilka sekund odświeża własny plik w `DATA_DIR`, także gdy nie ma pracy, a po 60 sekundach ciszy uchodzi za martwy. Po starcie serwera WWW liczą się tylko pliki odświeżone od tej chwili, a przez pierwszą minutę 503 podaje `starting` zamiast `unavailable`. Wdrożenie może czekać na 200.
+
 ## Jak to działa
 
 | Część | Co robi | Gdzie |
@@ -37,6 +45,7 @@ Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 mi
 | Atomowa rezerwacja | Sprawdzenie i zajęcie towaru to jedno zapytanie, więc równoległe procesy nie sprzedadzą tej samej sztuki | `src/Inventory/Stock.php` |
 | Konkurujący konsumenci | Sklep może przełączyć magazyn i płatności z jednego procesu na trzy | `src/Runtime/Service.php` |
 | Kontrola wejścia | Przy pięciu zamówieniach w toku następne jest odrzucane od razu | `src/Ordering/Orders.php` |
+| Gotowość | Każdy proces zostawia znak życia, więc martwy wychodzi na jaw, nawet gdy nikt nie zamawia | `src/Runtime/Readiness.php` |
 | Ślad | Każde doręczenie ma zapisaną przyczynę, czas czekania, czas pracy i proces | `src/Lab/Deliveries.php` |
 
 Zamówienia, magazyn, płatności i wysyłka mają osobne procesy, kolejki i pliki SQLite. Rozmawiają tylko przez RabbitMQ. Każdy gość dostaje na dwie godziny własny sklep, więc nikt nie zepsuje Twojego.
