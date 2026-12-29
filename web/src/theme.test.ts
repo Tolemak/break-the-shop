@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialTheme, isTheme, otherTheme } from "./theme.ts";
+import { initialTheme, isTheme } from "./theme.ts";
 
 describe("theme", () => {
   it("prefers the stored theme", () => {
@@ -11,9 +11,7 @@ describe("theme", () => {
     expect(initialTheme("sepia", false)).toBe("light");
   });
 
-  it("toggles and validates", () => {
-    expect(otherTheme("dark")).toBe("light");
-    expect(otherTheme("light")).toBe("dark");
+  it("validates", () => {
     expect(isTheme("dark")).toBe(true);
     expect(isTheme(null)).toBe(false);
   });

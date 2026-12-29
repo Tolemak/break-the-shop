@@ -35,6 +35,8 @@ final class Databases
             'CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)',
             'CREATE INDEX IF NOT EXISTS entries_shop ON entries (shop_id, order_id)',
             'CREATE TABLE IF NOT EXISTS breakers (shop_id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, opened_at INTEGER, trial_at INTEGER, calls INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0, lost_ms INTEGER NOT NULL DEFAULT 0)',
+            'CREATE TABLE IF NOT EXISTS bank_waits (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, started_at INTEGER NOT NULL)',
+            'CREATE INDEX IF NOT EXISTS bank_waits_shop ON bank_waits (shop_id, started_at)',
         ],
         'shipping' => [
             'CREATE TABLE IF NOT EXISTS shipments (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL)',
@@ -73,7 +75,7 @@ final class Databases
             $tables = match ($service) {
                 Service::Ordering => ['orders', 'saga_steps', 'bursts'],
                 Service::Inventory => ['reservations'],
-                Service::Payment => ['entries', 'breakers'],
+                Service::Payment => ['entries', 'breakers', 'bank_waits'],
                 Service::Shipping => ['shipments'],
             };
             foreach ([...$tables, 'inbox', 'outbox', 'parked'] as $name) {

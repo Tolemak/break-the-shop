@@ -575,6 +575,80 @@ it("when a selected order completes the trace shows both deliveries and stops re
   ]);
 });
 
+it("retries the trace of a finished order until it loads and every delivery ends", async () => {
+  const shop = snapshot({ orders: [order] });
+  await open(shop);
+  const traces = () => api.mock.calls.filter(([url]) => String(url).includes("/orders/")).length;
+  respond({}, 500);
+  await click("Trace");
+  expect(host.textContent).toContain("Couldn’t load the trace");
+  respond(shop);
+  respond({ order, spans: [{ ...first, finishedAt: null, outcome: null }], saga: [] });
+  await tick(700);
+  expect(traces()).toBe(2);
+  respond(shop);
+  respond({ order, spans: [{ ...first, outcome: "duplicate_ignored" }], saga: [] });
+  await tick(700);
+  expect(host.textContent).toContain("Duplicate ignored");
+  respond(shop);
+  await tick(700);
+  expect(traces()).toBe(3);
+});
+
+it("refreshes the trace of a finished order while the shop works and when new work appears", async () => {
+  const idle = snapshot({ orders: [order], cursor: 5 });
+  const busy = (work: object) => ({ ...idle, metrics: { ...idle.metrics, ordering: { ...metrics, ...work } } });
+  let shop: Snapshot = busy({ running: 1 });
+  let spans = [first];
+  let requests = 0;
+  let broken = false;
+  await open(shop);
+  api.mockImplementation(async url => {
+    if (!String(url).includes("/orders/")) return Response.json(shop);
+    ++requests;
+    return broken ? Response.json({}, { status: 500 }) : Response.json({ order, spans, saga: [] });
+  });
+  await click("Trace");
+  expect(requests).toBe(1);
+  await tick(700);
+  expect(requests).toBe(2);
+  shop = idle;
+  await tick(2100);
+  expect(requests).toBe(2);
+
+  shop = busy({ queued: 1 });
+  spans = [first, child];
+  await tick(700);
+  expect(requests).toBe(3);
+  expect(host.textContent).toContain("StockReserved");
+  shop = idle;
+  await tick(1400);
+  expect(requests).toBe(3);
+
+  // The work started and ended between two reads, so only the cursor shows it.
+  shop = { ...idle, cursor: 9 };
+  broken = true;
+  await tick(700);
+  expect(requests).toBe(4);
+  broken = false;
+  spans = [first, child, { ...child, id: "s3", message: "PaymentCharged" }];
+  await tick(700);
+  expect(requests).toBe(5);
+  expect(host.textContent).toContain("PaymentCharged");
+  await tick(1400);
+  expect(requests).toBe(5);
+});
+
+it("when a payment copy is still queued the double charge mission keeps waiting", () => {
+  const start = snapshot();
+  const done = snapshot({ orders: [order], consistent: true });
+  for (const busy of [{ queued: 1 }, { running: 1 }]) {
+    const shop = { ...done, metrics: { ...done.metrics, payment: { ...metrics, ...busy } } };
+    expect(detect("twice", shop, { start })).toBe("waiting");
+  }
+  expect(detect("twice", done, { start })).toBe("miss");
+});
+
 it("when the selected trace is missing another order remains available in the shop", async () => {
   await open(snapshot({ orders: [order, { ...order, id: "two", number: 2 }] }));
   respond({ error: "order_not_found" }, 404);

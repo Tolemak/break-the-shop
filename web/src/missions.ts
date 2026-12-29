@@ -61,13 +61,18 @@ export interface Run {
   before?: Snapshot;
 }
 
+function inProgress(id: Mission, { settled, metrics: { payment } }: Snapshot): boolean {
+  // A second copy of the payment may still be on its way after the order is done.
+  return !settled || (id === "twice" && payment.queued + payment.running > 0);
+}
+
 export function detect(id: Mission, shop: Snapshot | null, { start, before }: Run) {
   if (!shop || shop === start) return "waiting";
   if (shop.id !== start.id) return "miss";
   const order = shop.orders[0];
   const burst = shop.bursts[0];
   if (id === "parked" && !before && shop.parked.length) return "damage";
-  if (!shop.settled) return "waiting";
+  if (inProgress(id, shop)) return "waiting";
   if (id === "queue" || id === "bank" || id === "last-piece") {
     if (!burst || burst.id === start.bursts[0]?.id || burst.durationMs === null) return "waiting";
   } else if (!order || (id !== "parked" && order.id === start.orders[0]?.id)) return "waiting";

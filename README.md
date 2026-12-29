@@ -18,6 +18,12 @@ docker compose up --build
 
 Then open `http://localhost:8080`. Set `PORT` to use another port.
 
+## Deploy
+
+The port listens on `127.0.0.1` only, so put a reverse proxy in front of it and set `TRUSTED_PROXIES=private_ranges`. The proxy has to set `X-Forwarded-For`. Without the variable every visitor has the proxy's address, so all of them share one request limit.
+
+One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and each shop takes 40 actions a minute. The CPU limits in `compose.yaml` add up to 0.92 of a core.
+
 ## How it works
 
 | Part | What it does | Where |
@@ -25,7 +31,7 @@ Then open `http://localhost:8080`. Set `PORT` to use another port.
 | Saga | The order decides the next command and the way back | `src/Ordering/Order.php` |
 | Outbox | A reply is stored in the same transaction as its effect, then sent | `src/Runtime/Outbox.php` |
 | Inbox | A message with a known id is not applied again | `src/Runtime/MessageRunner.php` |
-| Retries | 1, 2 and 4 seconds, then the step is given up; an undo is retried until it works | `src/Runtime/RetryPolicy.php` |
+| Retries | 1, 2 and 4 seconds, then the step is given up; an undo is retried until it works, at most every 64 seconds | `src/Runtime/RetryPolicy.php` |
 | Dead letters | A message that ran out of retries can wait for a person, who sends it again or gives up | `src/Runtime/Parking.php` |
 | Circuit breaker | After three failed calls the bank is left alone for four seconds, then one trial call decides | `src/Payment/Breaker.php` |
 | Atomic reservation | Checking and taking stock is one statement, so parallel workers cannot sell the same piece | `src/Inventory/Stock.php` |
@@ -42,6 +48,7 @@ The broker, the queues, the parallel workers, the race for stock, the retries an
 - SQLite instead of a database server: four isolated stores with no extra memory on a small VPS.
 - The page polls every 700 ms instead of keeping a connection open, because the VPS has one core.
 - All visitors share the six workers, so a big burst in one shop can slow another one down for a few seconds. Burst size, order count and request limits keep that short.
+- A dead bank keeps the workers waiting at most 20 times in 10 minutes for one shop, counted for all of them together. After that the shop's calls fail at once, so its retries cannot block the others.
 - Two copies of a payment handled at the same moment can both reach the bank before either is recorded. The ledger still charges once; a real bank would get the message id as an idempotency key.
 - Parked messages are kept in SQLite, not in a RabbitMQ dead letter queue, because a queue cannot be searched by shop.
 - The observer reads all four stores to draw the page. The services never read each other's.

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Lab\Deliveries;
+use App\Lab\EventKind;
 use App\Messages\ChargePayment;
+use App\Runtime\Databases;
 use App\Runtime\DeliveryError;
 use App\Runtime\Parking;
 use App\Runtime\Service;
+use Pdo\Sqlite;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Transport\Sender\SenderInterface;
 
@@ -56,6 +59,38 @@ final class ObservabilityTest extends ShopTestCase
         sort($attempts);
         self::assertSame([1, 1, 2, 2, 3, 3, 4, 4], $attempts);
         self::assertSame(8, $this->api('GET', "/$shop")['metrics']['shipping']['failed']);
+    }
+
+    public function testAPaymentThatEndsDuringTheReadIsStillRunningOrAlreadyCharged(): void
+    {
+        $shop = $this->openShop();
+        $order = $this->api('POST', "/$shop/orders", ['quantity' => 1], 202)['orderId'];
+        $this->work();
+        $deliveries = $this->service(Deliveries::class);
+        $deliveries->sent('copy', ChargePayment::about($shop, $order, 1, 1, 4900), 0);
+        $deliveries->started('copy', 1);
+
+        $directory = static::getContainer()->getParameter('shop.data_dir');
+        self::assertIsString($directory);
+        $worker = new Databases($directory);
+        $payment = $this->databases()->of(Service::Payment)->getNativeConnection();
+        self::assertInstanceOf(Sqlite::class, $payment);
+        $ended = false;
+        // The ledger query calls MAX, so the copy ends right after that query has fixed what it sees.
+        $payment->createFunction('MAX', static function (int $left, int $right) use (&$ended, $worker, $deliveries, $shop, $order): int {
+            if (!$ended) {
+                $ended = true;
+                $worker->of(Service::Payment)->insert('entries', ['shop_id' => $shop, 'order_id' => $order, 'amount_cents' => 4900]);
+                $deliveries->finished('copy', 1, EventKind::DuplicateApplied);
+            }
+
+            return max($left, $right);
+        }, 2);
+
+        $during = $this->api('GET', "/$shop");
+        self::assertSame([4900, 1], [$during['ledger']['chargedCents'], $during['metrics']['payment']['running']]);
+        $after = $this->api('GET', "/$shop");
+        self::assertSame([9800, 0], [$after['ledger']['chargedCents'], $after['metrics']['payment']['running']]);
     }
 
     public function testTraceOfAnotherShopIsHidden(): void

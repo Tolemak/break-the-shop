@@ -20,12 +20,12 @@ async function scenario(name, faults, expected, orders = 1, stock = 20) {
     ? call("POST", `/${id}/bursts`, { size: orders, quantity: 1 })
     : call("POST", `/${id}/orders`, { quantity: 1 }));
   let snapshot;
+  let working;
   do {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 700));
     snapshot = await call("GET", `/${id}`);
-  } while (!snapshot.settled && Date.now() - started < 45_000);
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  snapshot = await call("GET", `/${id}`);
+    working = Object.values(snapshot.metrics).some(({ queued, running }) => queued + running > 0);
+  } while ((!snapshot.settled || working) && Date.now() - started < 45_000);
   const actual = {
     status: [...new Set(snapshot.orders.map((order) => order.status))].join(),
     charged: snapshot.ledger.chargedCents,
@@ -63,6 +63,11 @@ async function parked() {
   return passed;
 }
 
+// The races need all three consumers free, so they run before the rest.
+const races = [
+  await scenario("last piece, atomic", { consumers: 3 }, { charged: 4900, oversold: false, consistent: true }, 3, 1),
+  await scenario("last piece, check then act", { consumers: 3, atomicStock: false }, { oversold: true, consistent: false }, 3, 1),
+];
 const results = await Promise.all([
   scenario("healthy", {}, { status: "completed", charged: 4900, available: 19, consistent: true }),
   scenario("ten orders", {}, { status: "completed", charged: 49000, available: 10, consistent: true }, 10),
@@ -72,10 +77,8 @@ const results = await Promise.all([
   scenario("duplicates, protected", { duplicates: true }, { status: "completed", charged: 4900, available: 19, consistent: true }),
   scenario("duplicates, unprotected", { duplicates: true, deduplication: false }, { status: "completed", charged: 9800, consistent: false }),
   scenario("slow queue", { slow: true }, { status: "completed", charged: 4900, consistent: true }),
-  scenario("last piece, atomic", { consumers: 3 }, { charged: 4900, oversold: false, consistent: true }, 3, 1),
-  scenario("last piece, check then act", { consumers: 3, atomicStock: false }, { oversold: true, consistent: false }, 3, 1),
   scenario("dead bank, breaker", { bankTimeout: true }, { status: "cancelled", refused: true, consistent: true }, 5),
   scenario("dead bank, no breaker", { bankTimeout: true, breaker: false }, { status: "cancelled", refused: false, consistent: true }, 5),
   parked(),
 ]);
-process.exit(results.every(Boolean) ? 0 : 1);
+process.exit([...races, ...results].every(Boolean) ? 0 : 1);

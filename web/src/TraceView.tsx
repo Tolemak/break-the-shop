@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Trace } from "./contract.ts";
+import type { Snapshot, Trace } from "./contract.ts";
 import { MESSAGES, type Lang } from "./i18n.ts";
 import { waterfall } from "./trace.ts";
 import type { useShop } from "./useShop.ts";
@@ -12,7 +12,6 @@ export function TraceView({ api, selected, pick, lang }: {
   const orders = api.shop!.orders;
   const order = orders.find(item => item.id === selected) ?? orders[0];
   const t = MESSAGES[lang];
-  const final = order?.status === "completed" || order?.status === "cancelled";
   return <section>
     <h2>{t.trace}</h2>
     {!order ? t.empty : <>
@@ -21,20 +20,26 @@ export function TraceView({ api, selected, pick, lang }: {
           {orders.map(item => <option key={item.id} value={item.id}>#{item.number.toLocaleString(lang)} · {t[item.status]}</option>)}
         </select>
       </label>
-      <Details key={order.id} id={order.id} load={api.trace} refresh={final ? null : api.shop} lang={lang} />
+      <Details key={order.id} id={order.id} load={api.trace} refresh={api.shop!} lang={lang} />
     </>}
   </section>;
 }
 
 function Details({ id, load, refresh, lang }: {
-  id: string; load: Api["trace"]; refresh: Api["shop"]; lang: Lang;
+  id: string; load: Api["trace"]; refresh: Snapshot; lang: Lang;
 }) {
   const [data, setData] = useState<(Trace & { receivedAt: number }) | null>();
   const request = useRef<() => void>(() => {});
+  const complete = useRef(false);
+  const cursor = useRef(-1);
   const t = MESSAGES[lang];
   useEffect(() => {
     let cancel: (() => void) | undefined;
     let queued = false;
+    function fail() {
+      complete.current = false;
+      setData(null);
+    }
     function fetchTrace() {
       if (cancel) {
         queued = true;
@@ -50,7 +55,7 @@ function Details({ id, load, refresh, lang }: {
       }
       const timer = setTimeout(() => {
         controller.abort();
-        setData(null);
+        fail();
         finish();
       }, 10_000);
       cancel = () => {
@@ -58,18 +63,26 @@ function Details({ id, load, refresh, lang }: {
         controller.abort();
       };
       load(id, signal).then(value => {
-        if (!signal.aborted) setData({ ...value, receivedAt: Date.now() });
+        if (signal.aborted) return;
+        complete.current = (value.order.status === "completed" || value.order.status === "cancelled") &&
+          value.spans.every(span => span.finishedAt !== null);
+        setData({ ...value, receivedAt: Date.now() });
       }).catch(() => {
-        if (!signal.aborted) setData(null);
+        if (!signal.aborted) fail();
       }).finally(() => {
         if (!signal.aborted) finish();
       });
     }
+    complete.current = false;
     request.current = fetchTrace;
     return () => cancel?.();
   }, [id, load]);
   useEffect(() => {
-    request.current();
+    // A delivery ends before its next messages are published, so a finished trace can still grow.
+    // The cursor also shows work that started and ended between two reads.
+    const working = Object.values(refresh.metrics).some(({ queued, running }) => queued + running > 0);
+    if (!complete.current || working || cursor.current !== refresh.cursor) request.current();
+    cursor.current = refresh.cursor;
   }, [id, load, refresh]);
   if (!data) return <p role="status">{data === null ? t.traceError : t.loading}</p>;
   const num = (n: number) => n.toLocaleString(lang);

@@ -41,6 +41,6 @@ final readonly class PaymentHandler
 
     private function callBank(Shop $shop): void
     {
-        $this->breaker->guard($shop->id, $shop->faults->breaker, fn () => $this->bank->call($shop->faults->bankTimeout));
+        $this->breaker->guard($shop->id, $shop->faults->breaker, fn () => $this->bank->call($shop->id, $shop->faults->bankTimeout));
     }
 }

@@ -13,7 +13,7 @@ use Symfony\Component\Messenger\Stamp\RedeliveryStamp;
 final readonly class RetryPolicy implements RetryStrategyInterface
 {
     public const int MAX_RETRIES = 3;
-    private const int MAX_DOUBLINGS = 3;
+    private const int MAX_DOUBLINGS = 6;
 
     public function __construct(#[Autowire('%shop.retry_ms%')] private int $baseMs)
     {

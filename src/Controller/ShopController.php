@@ -31,6 +31,7 @@ final readonly class ShopController
         private Parking $parking,
         private RateLimiterFactoryInterface $shopLimiter,
         private RateLimiterFactoryInterface $actionLimiter,
+        private RateLimiterFactoryInterface $readLimiter,
     ) {
     }
 
@@ -49,11 +50,7 @@ final readonly class ShopController
     #[Route('/{id}', requirements: ['id' => Requirement::UUID], methods: ['GET'])]
     public function show(string $id, Request $request): JsonResponse
     {
-        $shop = $this->shops->find($id);
-
-        return null === $shop
-            ? $this->error('shop_not_found', 404)
-            : $this->answer($this->snapshots->read($shop, max(0, (int) $request->query->getString('after', '0'))));
+        return $this->read($id, $request, fn (Shop $shop): JsonResponse => $this->answer($this->snapshots->read($shop, max(0, (int) $request->query->getString('after', '0')))));
     }
 
     #[Route('/{id}/orders', requirements: ['id' => Requirement::UUID], methods: ['POST'])]
@@ -100,15 +97,13 @@ final readonly class ShopController
     }
 
     #[Route('/{id}/orders/{orderId}', requirements: ['id' => Requirement::UUID, 'orderId' => Requirement::UUID], methods: ['GET'])]
-    public function trace(string $id, string $orderId): JsonResponse
+    public function trace(string $id, string $orderId, Request $request): JsonResponse
     {
-        $shop = $this->shops->find($id);
-        if (null === $shop) {
-            return $this->error('shop_not_found', 404);
-        }
-        $trace = $this->snapshots->trace($shop, $orderId);
+        return $this->read($id, $request, function (Shop $shop) use ($orderId): JsonResponse {
+            $trace = $this->snapshots->trace($shop, $orderId);
 
-        return null === $trace ? $this->error('order_not_found', 404) : $this->answer($trace);
+            return null === $trace ? $this->error('order_not_found', 404) : $this->answer($trace);
+        });
     }
 
     #[Route('/{id}/parked/{messageId}', requirements: ['id' => Requirement::UUID, 'messageId' => Requirement::UUID], methods: ['POST'])]
@@ -127,6 +122,18 @@ final readonly class ShopController
                 true => $this->answer(['messageId' => $messageId], 202),
             };
         });
+    }
+
+    /** @param \Closure(Shop): JsonResponse $answer */
+    private function read(string $id, Request $request, \Closure $answer): JsonResponse
+    {
+        $limited = $this->limit($this->readLimiter, $request->getClientIp() ?? 'unknown');
+        if (null !== $limited) {
+            return $limited;
+        }
+        $shop = $this->shops->find($id);
+
+        return null === $shop ? $this->error('shop_not_found', 404) : $answer($shop);
     }
 
     /** @param \Closure(Shop, array<mixed>): JsonResponse $action */
