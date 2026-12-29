@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Tests;
 
 use App\Inventory\Stock;
+use App\Lab\Faults;
 use App\Lab\Shops;
 use App\Messages\ChargePayment;
+use App\Messages\StepFailed;
 use App\Ordering\Orders;
 use App\Ordering\OrderStatus;
 use App\Payment\Ledger;
@@ -218,6 +220,59 @@ final class SagaTest extends ShopTestCase
         }
 
         self::assertSame('completed', $this->api('GET', "/$shop")['orders'][0]['status']);
+    }
+
+    public function testAWorkerFinishesAnOrderOfAShopStoredBeforeTheOutboxSwitches(): void
+    {
+        $shop = $this->openShop();
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $faults = array_diff_key(new Faults()->jsonSerialize(), ['crash' => 0, 'outbox' => 0]);
+        $this->databases()->lab()->update('shops', ['faults' => json_encode($faults, \JSON_THROW_ON_ERROR)], ['id' => $shop]);
+        $this->work();
+
+        self::assertSame('completed', $this->api('GET', "/$shop")['orders'][0]['status']);
+    }
+
+    #[TestWith([true, 1])]
+    #[TestWith([false, 0])]
+    public function testTheOutboxSwitchAlsoCoversAFailedStep(bool $outbox, int $stored): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, outbox: $outbox);
+        $payment = $this->databases()->of(Service::Payment);
+        $failure = $this->service(MessageRunner::class)->giveUp($payment, Service::Payment, ChargePayment::about($shop, 'order', 1, 1, 4900));
+
+        self::assertInstanceOf(StepFailed::class, $failure);
+        self::assertSame($stored, (int) $payment->fetchOne('SELECT COUNT(*) FROM outbox'));
+    }
+
+    public function testWithoutTheOutboxAFailedStepStillUndoesTheOrder(): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, ['payment'], outbox: false);
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $this->work();
+
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame(['cancelled', 'payment_down'], [$snapshot['orders'][0]['status'], $snapshot['orders'][0]['reason']]);
+        self::assertTrue($snapshot['consistent']);
+    }
+
+    #[TestWith([true, 4900, 1])]
+    #[TestWith([false, 9800, 2])]
+    public function testASecondDeliveryAfterTheCrashChargesAgainOnlyWithoutTheInbox(bool $deduplication, int $charged, int $deaths): void
+    {
+        $shop = $this->openShop();
+        $this->breakShop($shop, crash: true, duplicates: true, deduplication: $deduplication);
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+        $this->work();
+        self::assertSame($deaths, $this->service(Outbox::class)->sweep(Service::Payment, 0));
+        $this->work();
+
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame(['completed', $charged], [$snapshot['orders'][0]['status'], $snapshot['ledger']['chargedCents']]);
+        self::assertSame($deduplication, $snapshot['consistent']);
+        self::assertCount($deaths, array_keys(self::kinds($snapshot, 'ChargePayment'), 'worker_died', true));
     }
 
     public function testABrokenReplyNeverReleasesPaidStock(): void

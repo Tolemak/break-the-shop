@@ -134,6 +134,8 @@ interface ParkedMessage {
 - `bursts` holds the last five, newest first. `durationMs` is null until every accepted order is final.
 - `parked` lists messages that ran out of retries while `parking` was on. Their orders wait, so `settled` stays false. `retry` sends the message again; `discard` gives up and lets the saga undo the order.
 - `crash: true` with `outbox: false` leaves a paid order in `stock_reserved` for good, so `settled` stays false. With `outbox: true` the payment worker sends the stored reply within a few seconds and the order goes on.
+- `crash: true` with `deduplication: false` and a second delivery of `ChargePayment`, for example from `duplicates: true`, charges the customer twice. The outbox does not prevent that, the inbox does.
+- `PUT /faults` takes the full object, but a missing `crash` counts as false and a missing `outbox` as true, so a page loaded before they existed still works.
 - `worker_died` is about the message the worker was handling. Its effect is saved, its reply is not sent.
 - `oversold` is the number of pieces promised above the stock. Any oversold piece makes `consistent` false.
 
@@ -151,7 +153,7 @@ interface ParkedMessage {
 | `breaker` | protection | After 3 failed bank calls in a row the next ones are refused at once for 4 s, then one trial call decides |
 | `admission` | protection | At most 5 orders in progress; the rest are turned away at the door |
 | `parking` | protection | A message that ran out of retries is parked for a person instead of cancelling the order |
-| `outbox` | protection | A reply is stored in the same transaction as its effect, and a sweep every 3 s sends what was left; off, a reply is only sent |
+| `outbox` | protection | Every message a service sends in answer to another, `StepFailed` included, is stored in the same transaction as its effect, and a sweep every 3 s sends what was left; off, it is only sent. A new order and a parked message sent again are always stored |
 | `consumers` | scale | 1 or 3 consumers for inventory and payment |
 
 ## Trace

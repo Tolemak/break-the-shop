@@ -93,7 +93,9 @@ final readonly class MessageRunner
             return null;
         }
         $failure = StepFailed::after($message);
-        $this->outbox->store($service, [$failure]);
+        if ($this->shops->find($message->shopId)->faults->outbox ?? true) {
+            $this->outbox->store($service, [$failure]);
+        }
 
         return $failure;
     }

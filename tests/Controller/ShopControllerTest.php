@@ -55,6 +55,19 @@ final class ShopControllerTest extends ShopTestCase
         $this->api('PUT', "/$shop/faults", $faults);
     }
 
+    public function testAPageLoadedBeforeTheOutboxSwitchesStillWorks(): void
+    {
+        $shop = $this->openShop();
+        $faults = $this->api('GET', "/$shop")['faults'];
+        $old = array_diff_key(['slow' => true] + $faults, ['crash' => 0, 'outbox' => 0]);
+
+        $saved = $this->api('PUT', "/$shop/faults", $old);
+        self::assertSame([true, false, true], [$saved['slow'], $saved['crash'], $saved['outbox']]);
+        foreach ([['crash' => null], ['crash' => 1], ['outbox' => null], ['outbox' => 'on']] as $wrong) {
+            self::assertSame(['error' => 'invalid_input'], $this->api('PUT', "/$shop/faults", $wrong + $faults, 422));
+        }
+    }
+
     #[TestWith([0])]
     #[TestWith([21])]
     #[TestWith([null])]

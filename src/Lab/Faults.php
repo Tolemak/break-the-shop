@@ -11,6 +11,9 @@ final readonly class Faults implements \JsonSerializable
     public const int POOL = 3;
     private const array SWITCHES = ['bankTimeout', 'duplicates', 'slow', 'crash', 'deduplication', 'atomicStock', 'breaker', 'admission', 'parking', 'outbox'];
 
+    /** @var array<string, bool> switches that shops and pages from before them do not send */
+    private const array ADDED_LATER = ['crash' => false, 'outbox' => true];
+
     /** @param array{inventory: bool, payment: bool, shipping: bool} $down */
     public function __construct(
         public array $down = ['inventory' => false, 'payment' => false, 'shipping' => false],
@@ -37,6 +40,7 @@ final readonly class Faults implements \JsonSerializable
         if (!\is_bool($down['inventory'] ?? null) || !\is_bool($down['payment'] ?? null) || !\is_bool($down['shipping'] ?? null)) {
             return null;
         }
+        $input += self::ADDED_LATER;
         $switches = [];
         foreach (self::SWITCHES as $name) {
             if (!\is_bool($input[$name] ?? null)) {
