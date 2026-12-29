@@ -34,12 +34,46 @@ final readonly class Orders
             }
             $orders[] = $order;
         }
-        foreach ($orders as $order) {
-            $this->timeline->status($shop->id, $order->id, $order->number, $order->status);
-        }
-        $this->outbox->publishOrLeave(Service::Ordering, $commands);
+        $this->announce($orders, $commands);
 
         return $orders;
+    }
+
+    /**
+     * @return string|null the id of the order this key belongs to, null when the order was turned away
+     *
+     * @throws KeyReused when the key belongs to an order for another quantity
+     */
+    public function placeOnce(Shop $shop, int $quantity, string $key): ?string
+    {
+        $commands = [];
+        [$orderId, $order] = $this->databases->of(Service::Ordering)->transactional(function (Connection $database) use ($shop, $quantity, $key, &$commands): array {
+            $id = Uuid::v7()->toRfc4122();
+            $claimed = $database->executeStatement(
+                'INSERT INTO order_keys (shop_id, idempotency_key, order_id, quantity) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING',
+                [$shop->id, $key, $id, $quantity],
+            );
+            $owner = ['shop_id' => $shop->id, 'idempotency_key' => $key];
+            if (1 !== $claimed) {
+                $known = $database->fetchAssociative('SELECT order_id, quantity FROM order_keys WHERE shop_id = :shop_id AND idempotency_key = :idempotency_key', $owner);
+                if (false === $known || (int) $known['quantity'] !== $quantity) {
+                    throw new KeyReused();
+                }
+
+                return [(string) $known['order_id'], null];
+            }
+            $order = $this->accept($shop, $quantity, null, $commands, $id);
+            if (null === $order) {
+                $database->delete('order_keys', $owner);
+            }
+
+            return [$order?->id, $order];
+        });
+        if (null !== $order) {
+            $this->announce([$order], $commands);
+        }
+
+        return $orderId;
     }
 
     public function isFull(Shop $shop): bool
@@ -50,11 +84,23 @@ final readonly class Orders
         );
     }
 
-    /** @param list<Message> $commands */
-    private function accept(Shop $shop, int $quantity, ?string $burstId, array &$commands): ?Order
+    /**
+     * @param list<Order>   $orders
+     * @param list<Message> $commands
+     */
+    private function announce(array $orders, array $commands): void
     {
-        $accepted = $this->databases->of(Service::Ordering)->transactional(function (Connection $database) use ($shop, $quantity, $burstId): ?array {
-            $id = Uuid::v7()->toRfc4122();
+        foreach ($orders as $order) {
+            $this->timeline->status($order->shopId, $order->id, $order->number, $order->status);
+        }
+        $this->outbox->publishOrLeave(Service::Ordering, $commands);
+    }
+
+    /** @param list<Message> $commands */
+    private function accept(Shop $shop, int $quantity, ?string $burstId, array &$commands, ?string $id = null): ?Order
+    {
+        $id ??= Uuid::v7()->toRfc4122();
+        $accepted = $this->databases->of(Service::Ordering)->transactional(function (Connection $database) use ($shop, $quantity, $burstId, $id): ?array {
             $inserted = $database->executeStatement(
                 'INSERT INTO orders (id, shop_id, number, quantity, total_cents, status, burst_id, created_at)
                  SELECT ?, ?, COALESCE(MAX(number), 0) + 1, ?, ?, ?, ?, ? FROM orders WHERE shop_id = ?

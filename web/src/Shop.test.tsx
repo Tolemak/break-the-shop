@@ -194,6 +194,75 @@ it.each([
   ]);
 });
 
+const orders = () => api.mock.calls.filter(([url]) => String(url).endsWith("/orders"));
+const keyOf = (call: (typeof api.mock.calls)[number]) => new Headers(call[1]?.headers).get("Idempotency-Key");
+
+it.each([
+  ["a network error", () => api.mockRejectedValueOnce(new TypeError("offline"))],
+  ["a server error", () => respond({}, 502)],
+  ["an answer cut in half", () => api.mockResolvedValueOnce(new Response('{"orderId":', { status: 202 }))],
+])("when %s hides the answer the order is sent once more with the same key", async (_, fail) => {
+  await open();
+  fail();
+  respond({ orderId: "sale" }, 202);
+  await click("Place an order");
+  await tick(500);
+  expect(orders()).toHaveLength(2);
+  expect(keyOf(orders()[0])).toMatch(/^[0-9a-f]{32}$/);
+  expect(keyOf(orders()[1])).toBe(keyOf(orders()[0]));
+  expect(orders()[1][1]?.body).toBe(orders()[0][1]?.body);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  respond({ orderId: "another" }, 202);
+  await click("Place an order");
+  expect(orders()).toHaveLength(3);
+  expect(keyOf(orders()[2])).not.toBe(keyOf(orders()[0]));
+});
+
+it.each([
+  ["en", "Place an order", "it will appear here by itself"],
+  ["pl", "Złóż zamówienie", "samo się tu pojawi"],
+] as const)("when both tries fail the visitor who reads %s learns that nothing has to be checked", async (lang, action, message) => {
+  await open();
+  act(() => root.render(<Shop lang={lang} />));
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  respond({}, 503);
+  await click(action);
+  await tick(500);
+  expect(orders()).toHaveLength(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+  respond(snapshot());
+  await tick(1400);
+  expect(orders()).toHaveLength(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+});
+
+it.each([400, 404, 422, 429])("when the shop refuses an order with %i it is not sent again", async status => {
+  await open();
+  respond({ error: "refused" }, status);
+  await click("Place an order");
+  await tick(500);
+  expect(orders()).toHaveLength(1);
+});
+
+it("when a burst fails it is not sent again, because it has no key", async () => {
+  await open();
+  respond({}, 502);
+  await click("Send burst");
+  await tick(500);
+  const bursts = api.mock.calls.filter(([url]) => String(url).endsWith("/bursts"));
+  expect(bursts.map(keyOf)).toEqual([null]);
+  expect(host.textContent).toContain("Check the shop before trying again");
+});
+
+it("when the page closes between the tries the order is not sent again", async () => {
+  await open();
+  respond({}, 502);
+  await click("Place an order");
+  act(() => root.render(null));
+  await tick(500);
+  expect(orders()).toHaveLength(1);
+});
+
 it("when the scenario settings are rejected no customer is charged", async () => {
   await open();
   respond({ error: "invalid_input" }, 422);

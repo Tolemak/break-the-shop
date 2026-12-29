@@ -14,6 +14,8 @@ The browser polls one endpoint. Every visitor works in a private shop, so one vi
 | GET | `/api/shops/{id}/orders/{orderId}` | none | 200, `Trace`; 404 `order_not_found` |
 | POST | `/api/shops/{id}/parked/{messageId}` | `{"action": "retry"}` or `{"action": "discard"}` | 202, `{"messageId": "…"}`; 404 `message_not_found` |
 
+`POST /api/shops/{id}/orders` accepts an optional `Idempotency-Key` header: 16 to 64 letters, digits, `-` or `_`, one fresh key for each order. Sent again with the same key in the same shop, the request creates nothing and gets the first answer: 202 with the same `orderId`, also when the two requests run at the same time. The key with another `quantity` gives 422 `idempotency_key_reused`, a malformed one 422 `invalid_idempotency_key`. An order that was turned away does not use up its key. A repeat counts towards the 40 actions a minute. Keys are deleted together with the shop. Bursts ignore the header.
+
 Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds (both `GET` paths are limited per client address), `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
 
 ## Snapshot

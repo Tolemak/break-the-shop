@@ -9,6 +9,7 @@ use App\Lab\Shop;
 use App\Lab\Shops;
 use App\Lab\SnapshotReader;
 use App\Ordering\Bursts;
+use App\Ordering\KeyReused;
 use App\Ordering\Orders;
 use App\Runtime\Parking;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -22,6 +23,7 @@ final readonly class ShopController
 {
     private const int MAX_QUANTITY = 3;
     private const int MAX_BURST = 10;
+    private const string KEY_FORMAT = '/^[A-Za-z0-9_-]{16,64}$/D';
 
     public function __construct(
         private Shops $shops,
@@ -56,14 +58,22 @@ final readonly class ShopController
     #[Route('/{id}/orders', requirements: ['id' => Requirement::UUID], methods: ['POST'])]
     public function order(string $id, Request $request): JsonResponse
     {
-        return $this->act($id, $request, function (Shop $shop, array $input): JsonResponse {
+        return $this->act($id, $request, function (Shop $shop, array $input) use ($request): JsonResponse {
             $quantity = self::number($input, 'quantity', 1, self::MAX_QUANTITY);
             if (null === $quantity) {
                 return $this->error('invalid_input', 422);
             }
-            $orders = $this->orders->place($shop, $quantity);
+            $key = $request->headers->get('Idempotency-Key');
+            if (null !== $key && 1 !== preg_match(self::KEY_FORMAT, $key)) {
+                return $this->error('invalid_idempotency_key', 422);
+            }
+            try {
+                $orderId = null === $key ? ($this->orders->place($shop, $quantity)[0] ?? null)?->id : $this->orders->placeOnce($shop, $quantity, $key);
+            } catch (KeyReused) {
+                return $this->error('idempotency_key_reused', 422);
+            }
 
-            return [] === $orders ? $this->refused($shop) : $this->answer(['orderId' => $orders[0]->id], 202);
+            return null === $orderId ? $this->refused($shop) : $this->answer(['orderId' => $orderId], 202);
         });
     }
 

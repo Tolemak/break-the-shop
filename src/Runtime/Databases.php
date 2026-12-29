@@ -22,6 +22,7 @@ final class Databases
     private const array TABLES = [
         'ordering' => [
             'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, shop_id TEXT NOT NULL, number INTEGER NOT NULL, quantity INTEGER NOT NULL, total_cents INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT, burst_id TEXT, created_at TEXT NOT NULL, finished_at INTEGER, UNIQUE (shop_id, number))',
+            'CREATE TABLE IF NOT EXISTS order_keys (shop_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, order_id TEXT NOT NULL, quantity INTEGER NOT NULL, PRIMARY KEY (shop_id, idempotency_key))',
             'CREATE TABLE IF NOT EXISTS saga_steps (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL, at INTEGER NOT NULL, trigger_name TEXT NOT NULL, from_status TEXT, to_status TEXT NOT NULL, commands TEXT NOT NULL)',
             'CREATE INDEX IF NOT EXISTS saga_steps_shop ON saga_steps (shop_id, order_id)',
             'CREATE TABLE IF NOT EXISTS bursts (id TEXT PRIMARY KEY, shop_id TEXT NOT NULL, size INTEGER NOT NULL, accepted INTEGER NOT NULL, consumers INTEGER NOT NULL, breaker INTEGER NOT NULL, started_at INTEGER NOT NULL)',
@@ -73,7 +74,7 @@ final class Databases
         foreach (Service::cases() as $service) {
             $database = $this->of($service);
             $tables = match ($service) {
-                Service::Ordering => ['orders', 'saga_steps', 'bursts'],
+                Service::Ordering => ['orders', 'order_keys', 'saga_steps', 'bursts'],
                 Service::Inventory => ['reservations'],
                 Service::Payment => ['entries', 'breakers', 'bank_waits'],
                 Service::Shipping => ['shipments'],

@@ -15,6 +15,7 @@ export interface Action {
 export const SHOP_KEY = "break-the-shop.id";
 const base = "/api/shops";
 const interval = 700;
+const retryAfter = 500;
 
 class HttpError extends Error {
   status: number;
@@ -27,10 +28,10 @@ class HttpError extends Error {
   }
 }
 
-async function request<T>(path: string, signal: AbortSignal, method = "GET", data?: object): Promise<T> {
+async function request<T>(path: string, signal: AbortSignal, method = "GET", data?: object, key?: string): Promise<T> {
   const options: RequestInit = { method, signal };
   if (data) {
-    options.headers = { "Content-Type": "application/json" };
+    options.headers = { "Content-Type": "application/json", ...(key && { "Idempotency-Key": key }) };
     options.body = JSON.stringify(data);
   }
   const response = await fetch(base + path, options);
@@ -41,6 +42,23 @@ async function request<T>(path: string, signal: AbortSignal, method = "GET", dat
   return response.json();
 }
 
+function freshKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function placeOrder(path: string, signal: AbortSignal, quantity: number) {
+  const key = freshKey();
+  const send = () => request(path + "/orders", signal, "POST", { quantity }, key);
+  try {
+    await send();
+  } catch (reason) {
+    if (reason instanceof HttpError && reason.status < 500) throw reason;
+    await new Promise(resolve => setTimeout(resolve, retryAfter));
+    signal.throwIfAborted();
+    await send();
+  }
+}
+
 export function appendEvents(previous: TimelineEvent[], batch: TimelineEvent[]) {
   const last = previous.at(-1)?.seq ?? -1;
   return previous.concat(batch.filter(event => event.seq > last)).sort((a, b) => a.seq - b.seq).slice(-500);
@@ -49,7 +67,7 @@ export function appendEvents(previous: TimelineEvent[], batch: TimelineEvent[]) 
 export function useShop() {
   const [shop, setShop] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"shopBusy" | "orderLimit" | "limited" | "offline" | "writeError" | "expired" | null>(null);
+  const [error, setError] = useState<"shopBusy" | "orderLimit" | "limited" | "offline" | "writeError" | "orderError" | "expired" | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
   const send = useRef<(action: Action) => Promise<Snapshot | undefined>>(async () => undefined);
 
@@ -89,7 +107,7 @@ export function useShop() {
       delay = interval;
     }
 
-    function recover(reason: unknown) {
+    function recover(reason: unknown, lost: "offline" | "writeError" | "orderError" = "offline") {
       if (reason instanceof HttpError && reason.status === 404 && id && reason.message === "shop_not_found") {
         reset();
         setError("expired");
@@ -102,7 +120,7 @@ export function useShop() {
         return;
       }
       const limited = reason instanceof HttpError && reason.status === 429;
-      setError(limited ? "limited" : writing ? "writeError" : "offline");
+      setError(limited ? "limited" : lost);
       delay = Math.min(delay * 2, 14000);
       schedule(limited && reason.wait > 0 ? reason.wait : delay);
     }
@@ -116,7 +134,7 @@ export function useShop() {
           signal, id ? "GET" : "POST");
         if (signal.aborted) return;
         accept(next);
-        setError(old => old === "writeError" || old === "shopBusy" || old === "orderLimit" ? old : null);
+        setError(old => old === "writeError" || old === "orderError" || old === "shopBusy" || old === "orderLimit" ? old : null);
         schedule(interval);
       } catch (reason) {
         if (!signal.aborted) recover(reason);
@@ -132,6 +150,7 @@ export function useShop() {
       active.abort();
       active = new AbortController();
       const { signal } = active;
+      let lost: "writeError" | "orderError" = "writeError";
       try {
         if (stock) {
           reset();
@@ -152,7 +171,8 @@ export function useShop() {
         } else if (size) {
           await request(path + "/bursts", signal, "POST", { size, quantity });
         } else if (quantity) {
-          await request(path + "/orders", signal, "POST", { quantity });
+          lost = "orderError";
+          await placeOrder(path, signal, quantity);
         }
         if (signal.aborted) return;
         schedule(interval);
@@ -160,7 +180,7 @@ export function useShop() {
       } catch (reason) {
         if (!signal.aborted) {
           setShop(confirmed);
-          recover(reason);
+          recover(reason, lost);
         }
       } finally {
         writing = false;
