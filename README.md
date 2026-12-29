@@ -30,7 +30,9 @@ One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and e
 {"status":"unavailable","failed":["payment","rabbitmq"]}
 ```
 
-Each worker refreshes its own file in `DATA_DIR` every few seconds, also when it is idle, and counts as dead after 60 seconds of silence. After the web server starts, only files refreshed since then count, and for the first minute the 503 says `starting` instead of `unavailable`. A deployment can wait for the 200.
+Each worker refreshes its own file in `DATA_DIR` every few seconds, also when it is idle, and before every message it sends, so long work does not look like death. It counts as dead after 60 seconds of silence. The container touches `WEB_START_FILE` each time the web server starts. Only worker files newer than that count, and for the first minute the 503 says `starting` instead of `unavailable`. Without a valid start file the 503 names `web`. A deployment can wait for the 200.
+
+The read limit covers `GET /ready` too. Over the limit it answers 429 with `Retry-After` in seconds, which says nothing about the workers.
 
 ## How it works
 
@@ -68,7 +70,7 @@ PHP 8.6 with `pdo_sqlite` and `sockets`, Node 26 and a RabbitMQ on `127.0.0.1:56
 
 ```sh
 composer install
-php -S 127.0.0.1:8000 -t public
+mkdir -p var && touch var/web.started && php -S 127.0.0.1:8000 -t public
 WORKER_NAME=inventory php bin/console messenger:consume inventory inventory_pool
 WORKER_NAME=payment php bin/console messenger:consume payment payment_pool
 WORKER_NAME=ordering php bin/console messenger:consume ordering

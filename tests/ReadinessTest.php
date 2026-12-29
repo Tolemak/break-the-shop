@@ -16,15 +16,17 @@ final class ReadinessTest extends TestCase
     private const array WORKERS = ['payment', 'pool-1'];
 
     private string $directory;
+    private int $now;
 
     protected function setUp(): void
     {
         $this->directory = sys_get_temp_dir().'/ready-'.bin2hex(random_bytes(6));
+        $this->now = time();
     }
 
     protected function tearDown(): void
     {
-        foreach (['payment.alive', 'pool-1.alive', 'web.pid'] as $file) {
+        foreach (['payment.alive', 'pool-1.alive', 'web.started'] as $file) {
             if (is_file($this->directory.'/'.$file)) {
                 unlink($this->directory.'/'.$file);
             }
@@ -67,13 +69,35 @@ final class ReadinessTest extends TestCase
 
     /** @param list<string> $failed */
     #[TestWith([20, 'starting', ['payment']])]
-    #[TestWith([5, 'ok', []])]
-    public function testAfterAStartOnlyNewReportsCount(int $paymentAge, string $status, array $failed): void
+    #[TestWith([10, 'starting', ['payment']])]
+    #[TestWith([9, 'ok', []])]
+    public function testOnlyAReportLaterThanTheStartCounts(int $paymentAge, string $status, array $failed): void
     {
         $this->beat('payment', $paymentAge);
         $this->beat('pool-1', 5);
 
         self::assertSame(['status' => $status, 'failed' => $failed], $this->report(startedAgo: 10));
+    }
+
+    /** @param list<string> $failed */
+    #[TestWith([3, 'ok', []])]
+    #[TestWith([30, 'unavailable', ['payment']])]
+    public function testAReportFromTheFutureIsNotASignOfLife(int $secondsAhead, string $status, array $failed): void
+    {
+        $this->beat('payment', -$secondsAhead);
+        $this->beat('pool-1', 5);
+
+        self::assertSame(['status' => $status, 'failed' => $failed], $this->report());
+    }
+
+    #[TestWith([null])]
+    #[TestWith([-30])]
+    public function testIsNotReadyWithoutAValidStartMarker(?int $startedAgo): void
+    {
+        $this->beat('payment', 5);
+        $this->beat('pool-1', 5);
+
+        self::assertSame(['status' => 'unavailable', 'failed' => ['web']], $this->report(startedAgo: $startedAgo));
     }
 
     public function testAWorkerStillSilentAMinuteAfterTheStartIsAFailure(): void
@@ -104,16 +128,15 @@ final class ReadinessTest extends TestCase
     private function beat(string $worker, int $secondsAgo): void
     {
         new Heartbeats($this->directory, $worker)->beat();
-        touch($this->directory.'/'.$worker.'.alive', time() - $secondsAgo);
+        touch($this->directory.'/'.$worker.'.alive', $this->now - $secondsAgo);
     }
 
     /** @return array{status: string, failed: list<string>} */
-    private function report(bool $broker = true, ?int $startedAgo = null): array
+    private function report(bool $broker = true, ?int $startedAgo = 600): array
     {
-        $startFile = '';
+        $startFile = $this->directory.'/web.started';
         if (null !== $startedAgo) {
-            $startFile = $this->directory.'/web.pid';
-            touch($startFile, time() - $startedAgo);
+            touch($startFile, $this->now - $startedAgo);
         }
 
         return new Readiness(

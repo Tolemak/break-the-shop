@@ -16,7 +16,7 @@ The browser polls one endpoint. Every visitor works in a private shop, so one vi
 
 Errors are `{"error": "<code>"}`: `shop_not_found`, `order_not_found` and `message_not_found` 404, `invalid_input` 422, `too_many_requests` 429 with `Retry-After` in seconds (both `GET` paths are limited per client address), `shop_busy` 429 with `Retry-After` when admission control turns an order away, `order_limit` 429 without `Retry-After` when the shop already holds 60 orders. A full shop never takes another order, so open a new one; reading it and changing its faults still work. A burst answers 202 even when some or all of its orders were turned away by admission control, and `order_limit` when the shop was already full.
 
-Two paths outside `/api` are for monitoring. `GET /health` always answers 200 `{"status": "ok"}` while the web server works. `GET /ready` answers 200 `{"status": "ok", "failed": []}`, or 503 with `status` `starting` (the first minute after the web server starts) or `unavailable`, and in `failed` the workers silent for over 60 seconds and `rabbitmq` when it cannot be reached. It shares the read limit, so it can also answer 429.
+Two paths outside `/api` are for monitoring. `GET /health` always answers 200 `{"status": "ok"}` while the web server works. `GET /ready` answers 200 `{"status": "ok", "failed": []}`, or 503 with `status` `starting` (the first minute after the web server starts) or `unavailable`, and in `failed` the workers silent for over 60 seconds or since the web server started, `rabbitmq` when it cannot be reached and `web` when the start file is missing or lies in the future. It shares the read limit, so it can also answer 429 with `Retry-After`.
 
 ## Snapshot
 

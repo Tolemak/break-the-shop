@@ -33,7 +33,7 @@ COPY --from=vendor /app/vendor ./vendor
 COPY --from=vendor /app/composer.json ./composer.json
 COPY --from=vendor /app/public ./public
 COPY --from=web /web/dist/ ./public/
-ENV APP_ENV=prod APP_DEBUG=0 DATA_DIR=/data
+ENV APP_ENV=prod APP_DEBUG=0 DATA_DIR=/data WEB_START_FILE=/tmp/web.started
 RUN sed -i 's/^Listen 80$/Listen 8080/' /etc/apache2/ports.conf \
     && php bin/console cache:warmup \
     && mkdir -p /data \
@@ -41,3 +41,4 @@ RUN sed -i 's/^Listen 80$/Listen 8080/' /etc/apache2/ports.conf \
 USER www-data
 EXPOSE 8080
 VOLUME /data
+CMD ["sh", "-c", "touch \"$WEB_START_FILE\" && exec apache2-foreground"]

@@ -10,9 +10,11 @@ use App\Lab\Timeline;
 use App\Messages\Message;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
+use Symfony\Component\Messenger\Event\SendMessageToTransportsEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
 use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
 use Symfony\Component\Messenger\Event\WorkerRunningEvent;
+use Symfony\Component\Messenger\Event\WorkerStartedEvent;
 use Symfony\Component\Messenger\Exception\HandlerFailedException;
 
 final class WorkerListener
@@ -20,6 +22,7 @@ final class WorkerListener
     private const float SWEEP_AGE = 3.0;
 
     private float $sweptAt = 0.0;
+    private bool $working = false;
 
     public function __construct(
         private readonly MessageRunner $runner,
@@ -35,14 +38,30 @@ final class WorkerListener
     }
 
     #[AsEventListener]
+    public function onStarted(WorkerStartedEvent $event): void
+    {
+        $this->working = true;
+    }
+
+    #[AsEventListener]
     public function onReceived(WorkerMessageReceivedEvent $event): void
     {
         $this->delivery->start($event->getEnvelope());
+        $this->heartbeats->beat();
+    }
+
+    #[AsEventListener]
+    public function onSending(SendMessageToTransportsEvent $event): void
+    {
+        if ($this->working) {
+            $this->heartbeats->beat();
+        }
     }
 
     #[AsEventListener(priority: -10)]
     public function onFailure(WorkerMessageFailedEvent $event): void
     {
+        $this->heartbeats->beat();
         $message = $event->getEnvelope()->getMessage();
         $service = Service::ofTransport($event->getReceiverName());
         if (!$message instanceof Message || null === $service) {

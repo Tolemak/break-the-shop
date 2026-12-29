@@ -30,7 +30,9 @@ Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 mi
 {"status":"unavailable","failed":["payment","rabbitmq"]}
 ```
 
-Każdy proces co kilka sekund odświeża własny plik w `DATA_DIR`, także gdy nie ma pracy, a po 60 sekundach ciszy uchodzi za martwy. Po starcie serwera WWW liczą się tylko pliki odświeżone od tej chwili, a przez pierwszą minutę 503 podaje `starting` zamiast `unavailable`. Wdrożenie może czekać na 200.
+Każdy proces odświeża własny plik w `DATA_DIR` co kilka sekund, także gdy nie ma pracy, oraz przed wysłaniem każdej wiadomości, więc długa praca nie wygląda jak śmierć. Po 60 sekundach ciszy uchodzi za martwy. Kontener dotyka pliku `WEB_START_FILE` przy każdym starcie serwera WWW. Liczą się tylko pliki procesów nowsze od niego, a przez pierwszą minutę 503 podaje `starting` zamiast `unavailable`. Bez poprawnego pliku startu 503 wymienia `web`. Wdrożenie może czekać na 200.
+
+Limit odczytów obejmuje też `GET /ready`. Po jego przekroczeniu przychodzi 429 z `Retry-After` w sekundach, co nic nie mówi o procesach.
 
 ## Jak to działa
 
@@ -68,7 +70,7 @@ PHP 8.6 z `pdo_sqlite` i `sockets`, Node 26 oraz RabbitMQ na `127.0.0.1:5672`.
 
 ```sh
 composer install
-php -S 127.0.0.1:8000 -t public
+mkdir -p var && touch var/web.started && php -S 127.0.0.1:8000 -t public
 WORKER_NAME=inventory php bin/console messenger:consume inventory inventory_pool
 WORKER_NAME=payment php bin/console messenger:consume payment payment_pool
 WORKER_NAME=ordering php bin/console messenger:consume ordering

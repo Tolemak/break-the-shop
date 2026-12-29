@@ -7,7 +7,8 @@ parameters:
     shop.race_ms: 150
     shop.lifetime_seconds: 7200
     shop.workers: [ordering, inventory, payment, shipping, pool-1, pool-2]
-    env(APACHE_PID_FILE): ''
+    shop.start_file: '%env(resolve:WEB_START_FILE)%'
+    env(WEB_START_FILE): '%kernel.project_dir%/var/web.started'
     env(DATA_DIR): '%kernel.project_dir%/var/data'
     env(TRUSTED_PROXIES): ''
     env(WORKER_NAME): 'worker'
@@ -27,6 +28,7 @@ services:
 when@test:
     parameters:
         shop.data_dir: '%kernel.project_dir%/var/test-data'
+        shop.start_file: '%kernel.project_dir%/var/test-data/web.started'
         shop.retry_ms: 0
         shop.slow_ms: 0
         shop.bank_ms: 0
