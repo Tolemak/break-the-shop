@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Snapshot } from "./contract.ts";
 import type { Messages } from "./i18n.ts";
 import { missions, plan, detect, sources, type Mission, type Phase, type Run } from "./missions.ts";
-import { peak } from "./series.ts";
+import { peak, stalled } from "./series.ts";
 import { readStored, writeStored } from "./storage.ts";
 import type { useShop } from "./useShop.ts";
 
@@ -61,7 +61,7 @@ function useMission(id: Mission, api: Api, onStart: () => void) {
   async function launch(previous?: Snapshot) {
     setPending({ before: previous });
     onStart();
-    const reply = await api.run(plan(id, previous));
+    const reply = await api.run(plan(id, previous, !!unrepaired));
     setPending(undefined);
     if (!reply) return;
     const { start: from, sent } = reply;
@@ -75,12 +75,13 @@ function useMission(id: Mission, api: Api, onStart: () => void) {
   };
 }
 
-function message(id: Mission, phase: Phase, review: boolean, t: Messages) {
+function message(id: Mission, phase: Phase, review: boolean, stuck: boolean, t: Messages) {
   switch (phase) {
     case "done": return t.done;
     case "miss": return t.miss;
+    case "alone": return t.alone;
     case "slower": return t.slower;
-    case "waiting": return t.running;
+    case "waiting": return stuck ? t.noWorkers : t.running;
     default: return review ? t[`${id}Damage`] : t[`${id}Break`];
   }
 }
@@ -119,7 +120,7 @@ export function Guide({ id, api, t, lang, onStart }: {
   return <section className="guide">
     <h2>{t[`${id}Title`]}</h2>
     <div role="status">
-      <p>{message(id, phase, review, t)}</p>
+      <p>{message(id, phase, review, stalled(api.history), t)}</p>
       <Comparison id={id} mission={mission} t={t} lang={lang} />
       {phase === "done" && <>
         <strong>{t[`${id}Pattern`]}</strong>

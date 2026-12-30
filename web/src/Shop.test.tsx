@@ -383,13 +383,33 @@ it("when the race is lost without overselling the visitor can start another shop
   await click("Break it");
   respond(snapshot({ id: "race", bursts: [race] }));
   await tick(700);
-  expect(host.textContent).toContain("expected result didn’t occur");
+  expect(host.textContent).toContain("fewer than two workers were free");
   respond(snapshot({ id: "again" }), 201);
   respond({ ...defaults, consumers: 3, atomicStock: false });
   respond(race, 202);
   await click("Restart");
   expect(sessionStorage.getItem(SHOP_KEY)).toBe("again");
   expect(host.textContent).toContain("Watching the shop");
+});
+
+it("when no worker takes the orders the visitor learns why the mission waits and it goes on later", async () => {
+  history.replaceState(null, "", "#mission-last-piece");
+  await open();
+  respond(snapshot({ id: "race" }), 201);
+  respond({ ...defaults, consumers: 3, atomicStock: false });
+  respond(race, 202);
+  await click("Break it");
+  let shop = snapshot({ id: "race", settled: false, bursts: [{ ...race, durationMs: null }],
+    metrics: { ...snapshot().metrics, inventory: { ...metrics, queued: 3 } } });
+  api.mockImplementation(async () => Response.json(shop));
+  await tick(2100);
+  expect(host.textContent).toContain("Watching the shop");
+  await tick(4200);
+  expect(host.textContent).toContain("No worker is free");
+  shop = snapshot({ id: "race", bursts: [race], stock: { ...snapshot().stock, initial: 1, oversold: 1, sold: 2 } });
+  await tick(700);
+  expect(host.textContent).not.toContain("No worker is free");
+  expect(host.textContent).toContain("See the damage");
 });
 
 it("when admission refuses an order polling and subsequent purchases still work", async () => {
@@ -639,10 +659,10 @@ it("refreshes the trace of a finished order while the shop works and when new wo
   expect(requests).toBe(5);
 });
 
-it("when a payment copy is still queued the double charge mission keeps waiting", () => {
+it("when a payment copy is still queued, running or waiting for a retry the double charge mission keeps waiting", () => {
   const start = snapshot();
   const done = snapshot({ orders: [order], consistent: true });
-  for (const busy of [{ queued: 1 }, { running: 1 }]) {
+  for (const busy of [{ queued: 1 }, { running: 1 }, { delayed: 1 }]) {
     const shop = { ...done, metrics: { ...done.metrics, payment: { ...metrics, ...busy } } };
     expect(detect("twice", shop, { start })).toBe("waiting");
   }
@@ -767,6 +787,19 @@ it("when the visitor asks for a new shop manual orders go to a full one", async 
   ]);
 });
 
+it("when the repaired burst is quick only because its orders were cancelled the mission is not complete", () => {
+  const start = snapshot({ bursts: [burst] });
+  const quick = { ...burst, id: "second", consumers: 3 as const, durationMs: 100 };
+  const orders = Array.from({ length: 10 }, (_, i) => ({ ...cancelled, id: "new" + i }));
+  expect(detect("queue", snapshot({ orders, bursts: [quick, burst] }), { start, before: start })).toBe("miss");
+});
+
+it("when the rescued message is parked again the visitor can retry instead of waiting forever", () => {
+  const held = { orders: [{ ...order, status: "stock_reserved" as const }], parked: [parked], settled: false };
+  const start = snapshot(held);
+  expect(detect("parked", snapshot(held), { start, before: start })).toBe("damage");
+});
+
 async function reachDamage(mission: Mission) {
   const scenario = cases.find(item => item.mission === mission)!;
   history.replaceState(null, "", "#mission-" + mission);
@@ -827,14 +860,31 @@ it.each(cases)("when the repair of $mission never reaches the server the visitor
   respond(snapshot(fresh ? { id: "lost" } : { id: "broken", ...damage }));
   await tick(1400);
 
-  if (fresh) respond(snapshot({ id: "again" }), 201);
+  const id = mission === "parked" ? "broken" : "again";
+  if (id === "again") respond(snapshot({ id }), 201);
   respond(safe);
   respond({}, 202);
   await click(label);
-  respond(snapshot({ id: fresh ? "again" : "broken", ...repair }));
+  respond(snapshot({ id, ...repair }));
   await tick(700);
   expect(host.textContent).toContain("Mission complete");
   expect(host.querySelector(".comparison")?.textContent).toMatch(comparison);
+});
+
+it.each([["saga", "orders"], ["queue", "bursts"]] as const)("when the repair of %s is repeated a late first request cannot add its %s to the same shop", async (mission, path) => {
+  const { fixed, damage } = await reachDamage(mission);
+  respond({ ...defaults, ...fixed });
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  await click("Fix it");
+  respond(snapshot({ id: "broken", ...damage }));
+  await tick(1400);
+  respond(snapshot({ id: "again" }), 201);
+  respond({ ...defaults, ...fixed });
+  respond({}, 202);
+  await click("Fix it");
+  expect(writes().map(([, url]) => String(url)).filter(url => url.endsWith(path)).slice(-2)).toEqual([
+    `/api/shops/broken/${path}`, `/api/shops/again/${path}`,
+  ]);
 });
 
 it.each(["saga", "parked"] as const)("when only the answer to the repair of %s is lost the shop completes it without a second request", async mission => {

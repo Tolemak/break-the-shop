@@ -20,7 +20,7 @@ Potem otwórz `http://localhost:8080`. Inny port ustawia zmienna `PORT`.
 
 ## Wdrożenie
 
-Port nasłuchuje tylko na `127.0.0.1`, więc postaw przed nim reverse proxy i ustaw `TRUSTED_PROXIES=private_ranges`. Proxy musi ustawiać `X-Forwarded-For`. Bez tej zmiennej każdy gość ma adres proxy, więc wszyscy dzielą jeden limit żądań.
+Port nasłuchuje tylko na `127.0.0.1`, więc postaw przed nim reverse proxy i ustaw `TRUSTED_PROXIES=private_ranges`. Proxy musi ustawiać `X-Forwarded-For` i `X-Forwarded-Proto`. Gdy w drugim jest `https`, strona każe przeglądarce zamieniać każde żądanie na https. Bez `TRUSTED_PROXIES` każdy gość ma adres proxy, więc wszyscy dzielą jeden limit żądań.
 
 Jeden adres może czytać 200 razy na 10 sekund i otworzyć 30 sklepów na 10 minut, a każdy sklep przyjmuje 40 działań na minutę. Limity CPU w `compose.yaml` sumują się do 0,92 rdzenia.
 
@@ -47,7 +47,7 @@ Broker, kolejki, równoległe procesy, wyścig o towar, ponowienia i duplikaty s
 
 - SQLite zamiast serwera bazy: cztery osobne magazyny danych bez dodatkowej pamięci na małym VPS.
 - Strona odpytuje API co 700 ms, zamiast trzymać otwarte połączenie, bo VPS ma jeden rdzeń.
-- Wszyscy goście korzystają z tych samych sześciu procesów, więc duża fala w jednym sklepie może na kilka sekund spowolnić inny. Skracają to limity wielkości fali, liczby zamówień i żądań.
+- Wszyscy goście korzystają z tych samych sześciu procesów, więc duża fala w jednym sklepie może na kilka sekund spowolnić inny. Skracają to limity wielkości fali, liczby zamówień i żądań. Misja o ostatniej sztuce potrzebuje dwóch wolnych procesów w tej samej chwili; gdy ich brakuje, strona o tym mówi.
 - Martwy bank zatrzymuje procesy na czekaniu najwyżej 20 razy na 10 minut dla jednego sklepu, licząc wszystkie procesy razem. Potem wywołania tego sklepu kończą się błędem od razu, więc jego ponowienia nie blokują innych.
 - Dwie kopie płatności obsłużone w tej samej chwili mogą obie dotrzeć do banku, zanim którakolwiek zostanie zapisana. Księga i tak obciąża raz, a prawdziwy bank dostałby id wiadomości jako klucz idempotencji.
 - Zaparkowane wiadomości leżą w SQLite, a nie w kolejce martwych listów RabbitMQ, bo kolejki nie da się przeszukać po sklepie.
