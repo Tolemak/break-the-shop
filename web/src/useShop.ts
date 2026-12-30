@@ -17,6 +17,12 @@ const base = "/api/shops";
 const interval = 700;
 const retryAfter = 500;
 
+type Lost = "offline" | "writeError" | "orderError";
+type Problem = Lost | "shopBusy" | "orderLimit" | "orderLimited" | "orderRefused" | "limited" | "expired";
+
+const refusals = new Set<Problem>(["shopBusy", "orderLimit", "orderLimited", "orderRefused"]);
+const lasting = new Set<Problem>([...refusals, "writeError", "orderError"]);
+
 class HttpError extends Error {
   status: number;
   wait: number;
@@ -42,6 +48,19 @@ async function request<T>(path: string, signal: AbortSignal, method = "GET", dat
   return response.json();
 }
 
+function shopGone(reason: unknown) {
+  return reason instanceof HttpError && reason.status === 404 && reason.message === "shop_not_found";
+}
+
+function problemOf(reason: unknown, lost: Lost): Problem {
+  if (!(reason instanceof HttpError)) return lost;
+  if (reason.message === "shop_busy") return "shopBusy";
+  if (reason.message === "order_limit") return "orderLimit";
+  const limited = reason.status === 429;
+  if (lost === "orderError") return limited ? "orderLimited" : "orderRefused";
+  return limited ? "limited" : lost;
+}
+
 function freshKey() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -55,7 +74,9 @@ async function placeOrder(path: string, signal: AbortSignal, quantity: number) {
     if (reason instanceof HttpError && reason.status < 500) throw reason;
     await new Promise(resolve => setTimeout(resolve, retryAfter));
     signal.throwIfAborted();
-    await send();
+    await send().catch((second: unknown) => {
+      throw shopGone(second) ? second : new Error("unconfirmed");
+    });
   }
 }
 
@@ -67,7 +88,7 @@ export function appendEvents(previous: TimelineEvent[], batch: TimelineEvent[]) 
 export function useShop() {
   const [shop, setShop] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"shopBusy" | "orderLimit" | "limited" | "offline" | "writeError" | "orderError" | "expired" | null>(null);
+  const [error, setError] = useState<Problem | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
   const send = useRef<(action: Action) => Promise<Snapshot | undefined>>(async () => undefined);
 
@@ -107,22 +128,21 @@ export function useShop() {
       delay = interval;
     }
 
-    function recover(reason: unknown, lost: "offline" | "writeError" | "orderError" = "offline") {
-      if (reason instanceof HttpError && reason.status === 404 && id && reason.message === "shop_not_found") {
+    function recover(reason: unknown, lost: Lost = "offline") {
+      if (id && shopGone(reason)) {
         reset();
         setError("expired");
         schedule(0);
         return;
       }
-      if (reason instanceof HttpError && (reason.message === "shop_busy" || reason.message === "order_limit")) {
-        setError(reason.message === "shop_busy" ? "shopBusy" : "orderLimit");
+      const problem = problemOf(reason, lost);
+      setError(old => lost === "offline" && old === "orderError" ? old : problem);
+      if (refusals.has(problem)) {
         schedule(interval);
         return;
       }
-      const limited = reason instanceof HttpError && reason.status === 429;
-      setError(limited ? "limited" : lost);
       delay = Math.min(delay * 2, 14000);
-      schedule(limited && reason.wait > 0 ? reason.wait : delay);
+      schedule(problem === "limited" && reason instanceof HttpError && reason.wait > 0 ? reason.wait : delay);
     }
 
     async function poll() {
@@ -134,7 +154,7 @@ export function useShop() {
           signal, id ? "GET" : "POST");
         if (signal.aborted) return;
         accept(next);
-        setError(old => old === "writeError" || old === "orderError" || old === "shopBusy" || old === "orderLimit" ? old : null);
+        setError(old => old && lasting.has(old) ? old : null);
         schedule(interval);
       } catch (reason) {
         if (!signal.aborted) recover(reason);
@@ -150,7 +170,7 @@ export function useShop() {
       active.abort();
       active = new AbortController();
       const { signal } = active;
-      let lost: "writeError" | "orderError" = "writeError";
+      let lost: Lost = "writeError";
       try {
         if (stock) {
           reset();

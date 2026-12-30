@@ -7,6 +7,7 @@ namespace App\Tests;
 use App\Kernel;
 use App\Lab\Shops;
 use App\Ordering\Orders;
+use App\Runtime\Outbox;
 use App\Runtime\Service;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
@@ -106,6 +107,88 @@ final class IdempotencyTest extends ShopTestCase
         self::assertSame($accepted, $this->order($shop, self::KEY));
     }
 
+    public function testAFullShopStillAnswersAKnownKey(): void
+    {
+        $shop = $this->openShop();
+        $first = $this->order($shop, self::KEY);
+        $found = $this->service(Shops::class)->find($shop);
+        self::assertNotNull($found);
+        self::assertCount(Orders::LIMIT - 1, $this->service(Orders::class)->place($found, 1, Orders::LIMIT - 1));
+
+        self::assertSame(['error' => 'order_limit'], $this->order($shop, strrev(self::KEY), status: 429));
+        self::assertSame($first, $this->order($shop, self::KEY));
+        self::assertSame([Orders::LIMIT, 1, 0], $this->stored());
+    }
+
+    public function testADatabaseFromBeforeTheKeysAcceptsThem(): void
+    {
+        $shop = $this->openShop();
+        $old = $this->order($shop, null);
+        $this->databases()->of(Service::Ordering)->executeStatement('DROP TABLE order_keys');
+        self::ensureKernelShutdown();
+        $this->client = static::createClient();
+        $this->client->disableReboot();
+
+        $first = $this->order($shop, self::KEY);
+        self::assertSame($first, $this->order($shop, self::KEY));
+        self::assertNotSame($old, $first);
+        self::assertSame([2, 1, 0], $this->stored());
+    }
+
+    public function testACrashBeforePublishingLeavesOneOrderAndItsMessage(): void
+    {
+        $shop = $this->openShop();
+        $lab = $this->databases()->lab();
+        $lab->executeStatement("CREATE TRIGGER crash BEFORE INSERT ON timeline BEGIN SELECT RAISE(ABORT, 'crash'); END");
+        try {
+            $this->send($shop, self::KEY, 1, 500);
+        } finally {
+            $lab->executeStatement('DROP TRIGGER crash');
+        }
+        self::assertSame([1, 1, 1], $this->stored());
+
+        $id = $this->service(Orders::class)->ofShop($shop)[0]['order']->id;
+        self::assertSame(['orderId' => $id], $this->order($shop, self::KEY));
+        self::assertSame([1, 1, 1], $this->stored());
+
+        self::assertSame(1, $this->service(Outbox::class)->sweep(Service::Ordering, 0));
+        self::assertSame([1, 1, 0], $this->stored());
+        $this->work();
+        $snapshot = $this->api('GET', "/$shop");
+        self::assertSame([[$id, 'completed']], array_map(static fn (array $order): array => [$order['id'], $order['status']], $snapshot['orders']));
+        self::assertSame(4900, $snapshot['ledger']['chargedCents']);
+    }
+
+    public function testAnOrderWaitsForAShortLock(): void
+    {
+        $shop = $this->openShop();
+        self::assertSame([0, 0, 0], $this->stored());
+        $code = '$database = new PDO($argv[1]); $database->exec("BEGIN IMMEDIATE"); echo "locked\n"; usleep(300000); $database->exec("COMMIT");';
+        $process = proc_open([\PHP_BINARY, '-r', $code, $this->orderingDsn()], [1 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        self::assertSame("locked\n", fgets($pipes[1]));
+
+        $first = $this->order($shop, self::KEY);
+        self::assertSame(0, proc_close($process));
+        self::assertSame($first, $this->order($shop, self::KEY));
+        self::assertSame([1, 1, 0], $this->stored());
+    }
+
+    public function testALockHeldTooLongLeavesTheKeyUnused(): void
+    {
+        $shop = $this->openShop();
+        $this->databases()->of(Service::Ordering)->executeStatement('PRAGMA busy_timeout = 0');
+        $other = new \PDO($this->orderingDsn());
+        $other->exec('BEGIN IMMEDIATE');
+        $this->send($shop, self::KEY, 1, 500);
+        $other->exec('ROLLBACK');
+        self::assertSame([0, 0, 0], $this->stored());
+
+        $first = $this->order($shop, self::KEY);
+        self::assertSame($first, $this->order($shop, self::KEY));
+        self::assertSame([1, 1, 0], $this->stored());
+    }
+
     public function testParallelRequestsWithOneKeyCreateOneOrder(): void
     {
         $shop = $this->openShop();
@@ -145,6 +228,11 @@ final class IdempotencyTest extends ShopTestCase
     /** @return array<string, string> */
     private function order(string $shop, ?string $key, int $quantity = 1, int $status = 202): array
     {
+        return json_decode($this->send($shop, $key, $quantity, $status), true, flags: \JSON_THROW_ON_ERROR);
+    }
+
+    private function send(string $shop, ?string $key, int $quantity, int $status): string
+    {
         $this->client->request(
             'POST',
             "/api/shops/$shop/orders",
@@ -153,11 +241,31 @@ final class IdempotencyTest extends ShopTestCase
         );
         self::assertResponseStatusCodeSame($status);
 
-        return json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR);
+        return (string) $this->client->getResponse()->getContent();
+    }
+
+    private function orderingDsn(): string
+    {
+        $directory = static::getContainer()->getParameter('shop.data_dir');
+        self::assertIsString($directory);
+
+        return 'sqlite:'.$directory.'/ordering.sqlite';
     }
 
     private function storedKeys(): int
     {
-        return (int) $this->databases()->of(Service::Ordering)->fetchOne('SELECT COUNT(*) FROM order_keys');
+        return $this->stored()[1];
+    }
+
+    /** @return array{int, int, int} the number of orders, keys and outbox rows */
+    private function stored(): array
+    {
+        $database = $this->databases()->of(Service::Ordering);
+
+        return [
+            (int) $database->fetchOne('SELECT COUNT(*) FROM orders'),
+            (int) $database->fetchOne('SELECT COUNT(*) FROM order_keys'),
+            (int) $database->fetchOne('SELECT COUNT(*) FROM outbox'),
+        ];
     }
 }

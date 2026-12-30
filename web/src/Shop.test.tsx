@@ -244,6 +244,75 @@ it.each([400, 404, 422, 429])("when the shop refuses an order with %i it is not 
   expect(orders()).toHaveLength(1);
 });
 
+it.each([
+  ["en", "Place an order", 422, "invalid_input", "The shop refused this order"],
+  ["pl", "Złóż zamówienie", 422, "invalid_input", "Sklep odrzucił to zamówienie"],
+  ["en", "Place an order", 429, "too_many_requests", "Wait a moment and order again"],
+  ["pl", "Złóż zamówienie", 429, "too_many_requests", "Odczekaj chwilę i zamów ponownie"],
+] as const)("when an order placed in %s by %s is refused with %i %s the page says so until the next order", async (lang, action, status, error, message) => {
+  await open();
+  act(() => root.render(<Shop lang={lang} />));
+  respond({ error }, status);
+  await click(action);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+  expect(host.querySelectorAll("button:disabled, select:disabled")).toHaveLength(0);
+  respond(snapshot({ orders: [order] }));
+  await tick(700);
+  expect(orders()).toHaveLength(1);
+  expect(host.querySelector("article")).not.toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+  respond({ orderId: "another" }, 202);
+  await click(action);
+  expect(orders()).toHaveLength(2);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+  [429, "too_many_requests"],
+  [429, "shop_busy"],
+  [429, "order_limit"],
+  [422, "invalid_input"],
+])("when the first answer is lost and the second is %i %s the result stays unknown, also when reading is limited", async (status, error) => {
+  await open();
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  respond({ error }, status);
+  await click("Place an order");
+  await tick(500);
+  const alert = () => host.querySelector('[role="alert"]')?.textContent;
+  expect(alert()).toContain("couldn’t confirm the order");
+  respond({ error: "too_many_requests" }, 429);
+  await tick(1400);
+  expect(alert()).toContain("couldn’t confirm the order");
+  respond(snapshot({ consistent: false }));
+  await tick(3000);
+  expect(host.textContent).toContain("Inconsistent");
+  expect(alert()).toContain("couldn’t confirm the order");
+  expect(orders()).toHaveLength(2);
+});
+
+it("when the shop expires between the tries a fresh one replaces it", async () => {
+  await open();
+  respond({}, 502);
+  respond({ error: "shop_not_found" }, 404);
+  respond(snapshot({ id: "fresh" }), 201);
+  await click("Place an order");
+  await tick(500);
+  await tick(1);
+  expect(orders()).toHaveLength(2);
+  expect(sessionStorage.getItem(SHOP_KEY)).toBe("fresh");
+});
+
+it.each([
+  ["en", "The shop view will refresh by itself"],
+  ["pl", "Widok sklepu za chwilę sam się odświeży"],
+] as const)("when reading is limited the visitor who reads %s learns that only the view refreshes", async (lang, message) => {
+  await open();
+  act(() => root.render(<Shop lang={lang} />));
+  respond({ error: "too_many_requests" }, 429);
+  await tick(700);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+});
+
 it("when a burst fails it is not sent again, because it has no key", async () => {
   await open();
   respond({}, 502);
