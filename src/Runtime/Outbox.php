@@ -9,6 +9,7 @@ use App\Lab\EventKind;
 use App\Lab\Shops;
 use App\Lab\Timeline;
 use App\Messages\Message;
+use PhpAmqpLib\Exception\AMQPExceptionInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Messenger\Exception\ExceptionInterface;
@@ -58,7 +59,7 @@ final readonly class Outbox
     {
         try {
             $this->publish($sender, $messages);
-        } catch (ExceptionInterface $exception) {
+        } catch (ExceptionInterface|AMQPExceptionInterface $exception) {
             $this->logger->error('Broker unreachable, the worker will send the messages later', ['exception' => $exception]);
         }
     }
@@ -95,7 +96,7 @@ final readonly class Outbox
             $this->deliveries->sent($id, $message, $delayMs);
             try {
                 $this->bus->dispatch($message, [...$stamps, new DeliveryStamp($id)]);
-            } catch (ExceptionInterface $exception) {
+            } catch (ExceptionInterface|AMQPExceptionInterface $exception) {
                 $this->deliveries->notSent($id);
                 throw $exception;
             }
