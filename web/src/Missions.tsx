@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Snapshot } from "./contract.ts";
 import type { Messages } from "./i18n.ts";
-import { missions, plan, detect, sources, type Mission, type Run } from "./missions.ts";
+import { missions, plan, detect, sources, type Mission, type Phase, type Run } from "./missions.ts";
 import { peak } from "./series.ts";
 import { readStored, writeStored } from "./storage.ts";
 import type { useShop } from "./useShop.ts";
+
+type Api = ReturnType<typeof useShop>;
+type Attempt = Run & { peak: number; previousPeak: number };
 
 const key = (id: Mission) => "break-the-shop.done." + id;
 
@@ -36,51 +39,99 @@ function result(id: Mission, shop: Snapshot, t: Messages, lang: string) {
   }
 }
 
-export function Guide({ id, api, t, lang, onStart }: {
-  id: Mission; api: ReturnType<typeof useShop>; t: Messages; lang: string; onStart: () => void;
-}) {
-  const [run, setRun] = useState<Run & { previousPeak: number }>();
+function highest(id: Mission, run: Attempt | undefined, history: Api["history"]) {
+  return run && id === "queue" ? Math.max(run.peak, peak(history, run.start)) : 0;
+}
+
+function useMission(id: Mission, api: Api, onStart: () => void) {
+  const [run, setRun] = useState<Attempt>();
   const [pending, setPending] = useState<{ before: Snapshot | undefined }>();
-  const [review, setReview] = useState(false);
-  const { shop, busy } = api;
-  const phase = pending ? "waiting" : run ? detect(id, shop, run) : "start";
-  const before = pending ? pending.before : run?.before;
-  const high = run && id === "queue" ? peak(api.history, run.start) : 0;
+  const { shop } = api;
+  const phase: Phase = pending ? "waiting" : run ? detect(id, shop, run) : "start";
+  const high = highest(id, run, api.history);
+  if (run && high > run.peak) setRun({ ...run, peak: high });
+  const previousPeak = run?.before ? run.previousPeak : high;
+  const unrepaired = phase === "damage" ? run?.before : undefined;
+  const before = pending ? pending.before : unrepaired ? undefined : run?.before;
+
   useEffect(() => {
     if (phase === "done") writeStored(key(id), "1", true);
   }, [phase, id]);
 
   async function launch(previous?: Snapshot) {
     setPending({ before: previous });
-    setReview(false);
     onStart();
-    const start = await api.run(plan(id, previous));
-    setRun(start && { start, previousPeak: high, ...(previous && { before: previous }) });
+    const reply = await api.run(plan(id, previous));
     setPending(undefined);
+    if (!reply) return;
+    const { start: from, sent } = reply;
+    if (!sent && !previous && from.id === shop?.id) return;
+    setRun({ start: from, unconfirmed: !sent, peak: 0, previousPeak, ...(previous && { before: previous }) });
+  }
+
+  return {
+    phase, before, previousPeak, launch, sending: !!pending,
+    shown: unrepaired ?? shop, high: phase === "damage" ? previousPeak : high,
+  };
+}
+
+function message(id: Mission, phase: Phase, review: boolean, t: Messages) {
+  switch (phase) {
+    case "done": return t.done;
+    case "miss": return t.miss;
+    case "slower": return t.slower;
+    case "waiting": return t.running;
+    default: return review ? t[`${id}Damage`] : t[`${id}Break`];
+  }
+}
+
+function Side({ label, high, t, children }: { label: string; high: number | null; t: Messages; children: ReactNode }) {
+  return <div><small>{label}</small>{children}
+    {high !== null && <small>{t.peak} · {high ? high.toLocaleString(t.locale) : t.noSample}</small>}</div>;
+}
+
+function Comparison({ id, mission, t, lang }: {
+  id: Mission; mission: ReturnType<typeof useMission>; t: Messages; lang: string;
+}) {
+  const { phase, before, shown, sending } = mission;
+  if (!shown || phase === "start" || (!before && phase === "waiting")) return null;
+  const queue = id === "queue";
+  const running = phase === "waiting" && (sending || queue || id === "saga");
+  return <div className="comparison">
+    {before && <Side label={t.before} high={queue ? mission.previousPeak : null} t={t}>{result(id, before, t, lang)}</Side>}
+    <Side label={before ? t.after : t.before} high={queue ? mission.high : null} t={t}>
+      {running ? t.running : result(id, shown, t, lang)}</Side>
+  </div>;
+}
+
+export function Guide({ id, api, t, lang, onStart }: {
+  id: Mission; api: Api; t: Messages; lang: string; onStart: () => void;
+}) {
+  const [review, setReview] = useState(false);
+  const mission = useMission(id, api, onStart);
+  const { phase, shown, launch } = mission;
+
+  function restart() {
+    setReview(false);
+    launch();
   }
 
   return <section className="guide">
     <h2>{t[`${id}Title`]}</h2>
     <div role="status">
-      <p>{phase === "done" ? t.done : phase === "miss" ? t.miss :
-        phase === "waiting" ? t.running : review ? t[`${id}Damage`] : t[`${id}Break`]}</p>
-      {shop && phase !== "start" && (before || phase !== "waiting") && <div className="comparison">
-        {before && <div><small>{t.before}</small>{result(id, before, t, lang)}
-          {id === "queue" && <small>{t.peak} · {run?.previousPeak ? run.previousPeak.toLocaleString(lang) : t.noSample}</small>}</div>}
-        <div><small>{before ? t.after : t.before}</small>{phase === "waiting" && (pending || id === "queue" || id === "saga") ? t.running : result(id, shop, t, lang)}
-          {id === "queue" && <small>{t.peak} · {high ? high.toLocaleString(lang) : t.noSample}</small>}</div>
-      </div>}
+      <p>{message(id, phase, review, t)}</p>
+      <Comparison id={id} mission={mission} t={t} lang={lang} />
       {phase === "done" && <>
         <strong>{t[`${id}Pattern`]}</strong>
         <p>{t[`${id}Done`]}</p>
         <a href={`https://github.com/Tolemak/break-the-shop/blob/main/src/${sources[id]}.php`}>{t.source} ↗</a>
       </>}
     </div>
-    <fieldset className="actions" disabled={busy || !shop}>
-      {phase === "start" ? <button className="place" onClick={() => launch()}>{t.breakIt}</button> :
-        <button onClick={() => launch()}>{t.restart}</button>}
-      {phase === "damage" && shop && (review ?
-        <button className="place" onClick={() => launch(shop)}>{id === "parked" ? t.retry : t.fix}</button> :
+    <fieldset className="actions" disabled={api.busy || !api.shop}>
+      {phase === "start" ? <button className="place" onClick={restart}>{t.breakIt}</button> :
+        <button onClick={restart}>{t.restart}</button>}
+      {phase === "damage" && shown && (review ?
+        <button className="place" onClick={() => launch(shown)}>{id === "parked" ? t.retry : t.fix}</button> :
         <button className="place" onClick={() => setReview(true)}>{t.damage}</button>)}
     </fieldset>
   </section>;

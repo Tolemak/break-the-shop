@@ -12,6 +12,19 @@ async function call(method, path, body) {
   return response.json();
 }
 
+/** Reads the shop until it is done or 45 seconds pass, and returns the last snapshot */
+async function follow(id, done) {
+  const started = Date.now();
+  let snapshot;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    snapshot = await call("GET", `/${id}`);
+  } while (!done(snapshot) && Date.now() - started < 45_000);
+  return snapshot;
+}
+
+const idle = ({ settled, metrics }) => settled && Object.values(metrics).every(({ queued, running }) => queued + running === 0);
+
 async function scenario(name, faults, expected, orders = 1, stock = 20) {
   const started = Date.now();
   const { id } = await call("POST", "", { stock });
@@ -19,13 +32,7 @@ async function scenario(name, faults, expected, orders = 1, stock = 20) {
   await (orders > 1
     ? call("POST", `/${id}/bursts`, { size: orders, quantity: 1 })
     : call("POST", `/${id}/orders`, { quantity: 1 }));
-  let snapshot;
-  let working;
-  do {
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    snapshot = await call("GET", `/${id}`);
-    working = Object.values(snapshot.metrics).some(({ queued, running }) => queued + running > 0);
-  } while ((!snapshot.settled || working) && Date.now() - started < 45_000);
+  const snapshot = await follow(id, idle);
   const actual = {
     status: [...new Set(snapshot.orders.map((order) => order.status))].join(),
     charged: snapshot.ledger.chargedCents,
@@ -45,17 +52,14 @@ async function parked() {
   const down = { ...none.down, payment: true };
   await call("PUT", `/${id}/faults`, { ...none, down, parking: true });
   const { orderId } = await call("POST", `/${id}/orders`, { quantity: 1 });
-  let snapshot;
-  for (let turn = 0; turn < 60 && !snapshot?.parked.length; ++turn) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    snapshot = await call("GET", `/${id}`);
+  const { parked: [message] } = await follow(id, (snapshot) => snapshot.parked.length > 0);
+  if (!message) {
+    console.log("FAIL parked and retried: no message was parked within 45 s");
+    return false;
   }
   await call("PUT", `/${id}/faults`, { ...none, parking: true });
-  await call("POST", `/${id}/parked/${snapshot.parked[0].messageId}`, { action: "retry" });
-  for (let turn = 0; turn < 60 && !snapshot.settled; ++turn) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    snapshot = await call("GET", `/${id}`);
-  }
+  await call("POST", `/${id}/parked/${message.messageId}`, { action: "retry" });
+  const snapshot = await follow(id, ({ settled }) => settled);
   const trace = await call("GET", `/${id}/orders/${orderId}`);
   const passed = snapshot.orders[0].status === "completed" && snapshot.consistent
     && trace.spans.filter((span) => span.message === "ChargePayment").length === 5;

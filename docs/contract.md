@@ -142,7 +142,7 @@ interface ParkedMessage {
 | `duplicates` | fault | Every message is sent twice |
 | `slow` | fault | Every message waits 2.5 s before delivery |
 | `deduplication` | protection | A message with a known id is not applied again |
-| `atomicStock` | protection | Checking and reserving stock is one statement; off, it is a read, a pause and a write |
+| `atomicStock` | protection | Checking and reserving stock is one statement; off, it is a read and a separate write. With 3 consumers a worker waits between them until another order of the shop has read the stock, at most 1.2 s |
 | `breaker` | protection | After 3 failed bank calls in a row the next ones are refused at once for 4 s, then one trial call decides |
 | `admission` | protection | At most 5 orders in progress; the rest are turned away at the door |
 | `parking` | protection | A message that ran out of retries is parked for a person instead of cancelling the order |

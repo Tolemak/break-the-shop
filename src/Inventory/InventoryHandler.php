@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Inventory;
 
+use App\Lab\Faults;
 use App\Lab\Shop;
 use App\Messages\ReleaseStock;
 use App\Messages\ReserveStock;
@@ -19,7 +20,7 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 
 final readonly class InventoryHandler
 {
-    public function __construct(private MessageRunner $runner, private Stock $stock, #[Autowire('%shop.race_ms%')] private int $raceMs)
+    public function __construct(private MessageRunner $runner, private Stock $stock, private Race $race, #[Autowire('%shop.race_ms%')] private int $raceMs)
     {
     }
 
@@ -51,7 +52,9 @@ final readonly class InventoryHandler
     private function checkThenReserve(Shop $shop, ReserveStock $command): \Closure
     {
         $enough = $shop->stock - array_sum($this->stock->byOrder($shop->id)) >= $command->quantity;
-        usleep(1000 * $this->raceMs);
+        if ($enough && Faults::POOL === $shop->faults->consumers) {
+            $this->race->meet($shop->id, $command->orderId, $this->raceMs);
+        }
 
         return function (Connection $database) use ($shop, $command, $enough): bool {
             if ($enough) {
