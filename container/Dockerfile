@@ -35,6 +35,7 @@ COPY --from=vendor /app/public ./public
 COPY --from=web /web/dist/ ./public/
 ENV APP_ENV=prod APP_DEBUG=0 DATA_DIR=/data
 RUN sed -i 's/^Listen 80$/Listen 8080/' /etc/apache2/ports.conf \
+    && a2enmod headers \
     && php bin/console cache:warmup \
     && mkdir -p /data \
     && chown -R www-data:www-data var /data /run/apache2

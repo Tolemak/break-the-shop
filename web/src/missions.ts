@@ -1,4 +1,5 @@
 import type { Faults, Snapshot } from "./contract.ts";
+import { depth } from "./series.ts";
 import type { Action } from "./useShop.ts";
 
 export const missions = ["saga", "twice", "last-piece", "queue", "bank", "parked"] as const;
@@ -21,9 +22,10 @@ export const defaults: Faults = {
 
 export const FULL_STOCK = 20;
 
-export function plan(id: Mission, before?: Snapshot): Action {
+/** A repeated repair gets a new shop, because its first request may still reach the old one */
+export function plan(id: Mission, before?: Snapshot, repeated = false): Action {
   const fix = !!before;
-  const action: Action = fix ? {} : { stock: FULL_STOCK };
+  const action: Action = fix && !repeated ? {} : { stock: FULL_STOCK };
   const faults = { ...defaults, down: { ...defaults.down } };
   switch (id) {
     case "saga":
@@ -65,7 +67,7 @@ export interface Run {
   unconfirmed?: boolean;
 }
 
-export type Phase = "start" | "waiting" | "damage" | "miss" | "slower" | "done";
+export type Phase = "start" | "waiting" | "damage" | "miss" | "alone" | "slower" | "done";
 
 const broken: Record<Mission, (shop: Snapshot) => boolean> = {
   saga: ({ consistent, orders: [order] }) => consistent && order.status === "cancelled" && order.refundedCents > 0,
@@ -82,7 +84,8 @@ const repaired: Record<Mission, (shop: Snapshot, before: Snapshot) => boolean> =
     consistent && order.status === "completed" && order.chargedCents === order.totalCents,
   "last-piece": ({ stock, orders }) =>
     stock.oversold === 0 && orders.filter(order => order.status === "completed").length === 1,
-  queue: ({ bursts: [burst] }) => burst.accepted === 10 && burst.consumers === 3,
+  queue: ({ bursts: [burst], orders }) => burst.accepted === 10 && burst.consumers === 3
+    && orders.slice(0, burst.accepted).every(order => order.status === "completed"),
   bank: ({ bank }) => bank.rejected > 0,
   parked: ({ orders: [order] }, before) => order.status === "completed" && order.id === before.parked[0].orderId,
 };
@@ -94,7 +97,7 @@ function arrived(id: Mission, shop: Snapshot, { start, before }: Run): boolean {
 
 /** A second copy of the payment may still be on its way after the order is done */
 function copyOnItsWay(id: Mission, { metrics: { payment } }: Snapshot): boolean {
-  return id === "twice" && payment.queued + payment.running > 0;
+  return id === "twice" && depth(payment) > 0;
 }
 
 function inProgress(id: Mission, shop: Snapshot, start: Snapshot): boolean {
@@ -112,7 +115,10 @@ function faster(shop: Snapshot, before: Snapshot): boolean {
 }
 
 function verdict(id: Mission, shop: Snapshot, before?: Snapshot): Phase {
-  if (!before) return broken[id](shop) ? "damage" : "miss";
+  if (!before) {
+    if (broken[id](shop)) return "damage";
+    return id === "last-piece" && shop.bursts[0].accepted > 1 ? "alone" : "miss";
+  }
   if (!repaired[id](shop, before)) return "miss";
   return id === "queue" && !faster(shop, before) ? "slower" : "done";
 }
@@ -122,6 +128,6 @@ export function detect(id: Mission, shop: Snapshot | null, run: Run): Phase {
   if (!shop || shop === start) return "waiting";
   if (shop.id !== start.id) return "miss";
   if (run.unconfirmed && !arrived(id, shop, run)) return before ? "damage" : "start";
-  if (id === "parked" && !before && shop.parked.length) return "damage";
+  if (id === "parked" && shop.parked.length) return "damage";
   return inProgress(id, shop, start) ? "waiting" : verdict(id, shop, before);
 }

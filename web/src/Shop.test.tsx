@@ -6,7 +6,7 @@ import { Shop } from "./Shop.tsx";
 import { SHOP_KEY } from "./useShop.ts";
 
 import { detect, type Mission } from "./missions.ts";
-import { sample, depth } from "./series.ts";
+import { sample, depth, stalled } from "./series.ts";
 import { waterfall } from "./trace.ts";
 
 const metrics = { queued: 0, delayed: 0, running: 0, finished: 0, failed: 0, waitP50Ms: null, waitP95Ms: null };
@@ -383,13 +383,33 @@ it("when the race is lost without overselling the visitor can start another shop
   await click("Break it");
   respond(snapshot({ id: "race", bursts: [race] }));
   await tick(700);
-  expect(host.textContent).toContain("expected result didn’t occur");
+  expect(host.textContent).toContain("fewer than two workers were free");
   respond(snapshot({ id: "again" }), 201);
   respond({ ...defaults, consumers: 3, atomicStock: false });
   respond(race, 202);
   await click("Restart");
   expect(sessionStorage.getItem(SHOP_KEY)).toBe("again");
   expect(host.textContent).toContain("Watching the shop");
+});
+
+it("when no worker takes the orders the visitor learns why the mission waits and it goes on later", async () => {
+  history.replaceState(null, "", "#mission-last-piece");
+  await open();
+  respond(snapshot({ id: "race" }), 201);
+  respond({ ...defaults, consumers: 3, atomicStock: false });
+  respond(race, 202);
+  await click("Break it");
+  let shop = snapshot({ id: "race", settled: false, bursts: [{ ...race, durationMs: null }],
+    metrics: { ...snapshot().metrics, inventory: { ...metrics, queued: 3 } } });
+  api.mockImplementation(async () => Response.json(shop));
+  await tick(2100);
+  expect(host.textContent).toContain("Watching the shop");
+  await tick(4200);
+  expect(host.textContent).toContain("No worker is free");
+  shop = snapshot({ id: "race", bursts: [race], stock: { ...snapshot().stock, initial: 1, oversold: 1, sold: 2 } });
+  await tick(700);
+  expect(host.textContent).not.toContain("No worker is free");
+  expect(host.textContent).toContain("See the damage");
 });
 
 it("when admission refuses an order polling and subsequent purchases still work", async () => {
@@ -639,10 +659,10 @@ it("refreshes the trace of a finished order while the shop works and when new wo
   expect(requests).toBe(5);
 });
 
-it("when a payment copy is still queued the double charge mission keeps waiting", () => {
+it("when a payment copy is still queued, running or waiting for a retry the double charge mission keeps waiting", () => {
   const start = snapshot();
   const done = snapshot({ orders: [order], consistent: true });
-  for (const busy of [{ queued: 1 }, { running: 1 }]) {
+  for (const busy of [{ queued: 1 }, { running: 1 }, { delayed: 1 }]) {
     const shop = { ...done, metrics: { ...done.metrics, payment: { ...metrics, ...busy } } };
     expect(detect("twice", shop, { start })).toBe("waiting");
   }
@@ -670,6 +690,56 @@ it("when traffic ages past one minute only recent waiting and active work contri
   const history = sample([{ at: 1, metrics: data }, { at: 2, metrics: data }],
     { at: 60002, metrics: { ...data, payment } });
   expect(history.map(point => [point.at, depth(point.metrics.payment)])).toEqual([[2, 0], [60002, 10]]);
+});
+
+const noon = Date.UTC(2026, 0, 1, 12);
+
+function waiting(ms: number, changes: Partial<Snapshot["metrics"]> = {}) {
+  return { at: noon + ms, metrics: { ...snapshot().metrics, inventory: { ...metrics, queued: 3 }, ...changes } };
+}
+
+function polls(changes: (index: number) => Partial<Snapshot["metrics"]> = () => ({})) {
+  return Array.from({ length: 12 }, (_, index) => waiting(index * 700, changes(index)));
+}
+
+it("when a long pause leaves one sample the standstill starts with it", () => {
+  const history = sample([waiting(0)], waiting(61000));
+  expect(history).toHaveLength(1);
+  expect(stalled(history)).toBe(false);
+  expect(stalled(sample(history, waiting(65999)))).toBe(false);
+  expect(stalled(sample(history, waiting(66000)))).toBe(true);
+});
+
+it("when samples are far apart only a gap without progress counts as a standstill", () => {
+  const payment = { ...metrics, finished: 1 };
+  expect(stalled([waiting(0), waiting(50000)])).toBe(true);
+  expect(stalled([waiting(0), waiting(50000, { payment })])).toBe(false);
+  expect(stalled([{ at: noon, metrics: snapshot().metrics }, waiting(50000)])).toBe(false);
+});
+
+it("when nothing moves for five seconds the shop is stalled", () => {
+  expect(stalled([])).toBe(false);
+  expect(stalled(polls().slice(0, 8))).toBe(false);
+  expect(stalled(polls().slice(0, 9))).toBe(true);
+});
+
+it.each(["finished", "failed"] as const)("when only the %s counter shows progress the shop is not stalled", counter => {
+  expect(stalled(polls(index => ({ inventory: { ...metrics, queued: 3, [counter]: index } })))).toBe(false);
+});
+
+it("when one service moves while another waits the shop is not stalled", () => {
+  expect(stalled(polls(() => ({ payment: { ...metrics, running: 1 } })))).toBe(false);
+  expect(stalled(polls(index => ({ payment: { ...metrics, finished: index } })))).toBe(false);
+});
+
+it("when old deliveries leave the counters the shop stays stalled", () => {
+  expect(stalled(polls(index => ({ payment: { ...metrics, finished: 20 - index } })))).toBe(true);
+});
+
+it("when a new shop resets the counters the standstill starts again", () => {
+  const history = polls(index => index < 6 ? { payment: { ...metrics, finished: 4, failed: 1 } } : {});
+  expect(stalled(history)).toBe(false);
+  expect(stalled([...history, waiting(6 * 700 + 5000)])).toBe(true);
 });
 
 it("when the operator scales up and submits a burst traffic shows actual acceptance and bank delays", async () => {
@@ -767,6 +837,19 @@ it("when the visitor asks for a new shop manual orders go to a full one", async 
   ]);
 });
 
+it("when the repaired burst is quick only because its orders were cancelled the mission is not complete", () => {
+  const start = snapshot({ bursts: [burst] });
+  const quick = { ...burst, id: "second", consumers: 3 as const, durationMs: 100 };
+  const orders = Array.from({ length: 10 }, (_, i) => ({ ...cancelled, id: "new" + i }));
+  expect(detect("queue", snapshot({ orders, bursts: [quick, burst] }), { start, before: start })).toBe("miss");
+});
+
+it("when the rescued message is parked again the visitor can retry instead of waiting forever", () => {
+  const held = { orders: [{ ...order, status: "stock_reserved" as const }], parked: [parked], settled: false };
+  const start = snapshot(held);
+  expect(detect("parked", snapshot(held), { start, before: start })).toBe("damage");
+});
+
 async function reachDamage(mission: Mission) {
   const scenario = cases.find(item => item.mission === mission)!;
   history.replaceState(null, "", "#mission-" + mission);
@@ -827,14 +910,31 @@ it.each(cases)("when the repair of $mission never reaches the server the visitor
   respond(snapshot(fresh ? { id: "lost" } : { id: "broken", ...damage }));
   await tick(1400);
 
-  if (fresh) respond(snapshot({ id: "again" }), 201);
+  const id = mission === "parked" ? "broken" : "again";
+  if (id === "again") respond(snapshot({ id }), 201);
   respond(safe);
   respond({}, 202);
   await click(label);
-  respond(snapshot({ id: fresh ? "again" : "broken", ...repair }));
+  respond(snapshot({ id, ...repair }));
   await tick(700);
   expect(host.textContent).toContain("Mission complete");
   expect(host.querySelector(".comparison")?.textContent).toMatch(comparison);
+});
+
+it.each([["saga", "orders"], ["queue", "bursts"]] as const)("when the repair of %s is repeated a late first request cannot add its %s to the same shop", async (mission, path) => {
+  const { fixed, damage } = await reachDamage(mission);
+  respond({ ...defaults, ...fixed });
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  await click("Fix it");
+  respond(snapshot({ id: "broken", ...damage }));
+  await tick(1400);
+  respond(snapshot({ id: "again" }), 201);
+  respond({ ...defaults, ...fixed });
+  respond({}, 202);
+  await click("Fix it");
+  expect(writes().map(([, url]) => String(url)).filter(url => url.endsWith(path)).slice(-2)).toEqual([
+    `/api/shops/broken/${path}`, `/api/shops/again/${path}`,
+  ]);
 });
 
 it.each(["saga", "parked"] as const)("when only the answer to the repair of %s is lost the shop completes it without a second request", async mission => {
