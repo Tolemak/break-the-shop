@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tests;
 
+use App\Messages\Message;
 use App\Runtime\Outbox;
 use App\Runtime\Service;
 use Jwage\PhpAmqpLibMessengerBundle\RetryFactory;
@@ -14,7 +15,11 @@ use Jwage\PhpAmqpLibMessengerBundle\Transport\DsnParser;
 use PhpAmqpLib\Exception\AMQPConnectionBlockedException;
 use PhpAmqpLib\Exception\AMQPProtocolChannelException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Event\WorkerMessageReceivedEvent;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Messenger\Stamp\ReceivedStamp;
 use Symfony\Component\Messenger\Transport\Serialization\PhpSerializer;
 use Symfony\Component\Messenger\Transport\TransportInterface;
 
@@ -76,11 +81,62 @@ final class OutboxTest extends ShopTestCase
         self::assertSame(1, $waiting());
         self::assertSame(0, (int) $this->databases()->lab()->fetchOne('SELECT COUNT(*) FROM deliveries WHERE shop_id = ?', [$shop]));
 
+        $publications = fn (): int => \count(array_keys(array_column($this->api('GET', "/$shop")['events'], 'kind'), 'published', true));
+        self::assertSame(0, $publications());
+
         $broker->failure = null;
 
         self::assertSame(1, $this->service(Outbox::class)->sweep(Service::Ordering, 0));
         self::assertSame(0, $waiting());
         self::assertCount(1, $broker->sent);
+        self::assertSame(1, $publications());
         self::assertSame(1, (int) $this->databases()->lab()->fetchOne('SELECT COUNT(*) FROM deliveries WHERE shop_id = ?', [$shop]));
+    }
+
+    public function testShowsThePublicationFirstWhenTheConsumerIsFaster(): void
+    {
+        $broker = new class implements TransportInterface {
+            /** @var (\Closure(Envelope): void)|null */
+            public ?\Closure $consume = null;
+
+            public ?string $first = null;
+
+            public function send(Envelope $envelope): Envelope
+            {
+                if (null === $this->first && null !== $this->consume) {
+                    $message = $envelope->getMessage();
+                    OutboxTest::assertInstanceOf(Message::class, $message);
+                    $this->first = $message::name();
+                    ($this->consume)($envelope);
+                }
+
+                return $envelope;
+            }
+
+            public function get(): iterable
+            {
+                return [];
+            }
+
+            public function ack(Envelope $envelope): void
+            {
+            }
+
+            public function reject(Envelope $envelope): void
+            {
+            }
+        };
+        static::getContainer()->set('messenger.transport.inventory', $broker);
+        $shop = $this->openShop();
+        $broker->consume = function (Envelope $delivered): void {
+            $this->service(EventDispatcherInterface::class, 'event_dispatcher')->dispatch(new WorkerMessageReceivedEvent($delivered, 'inventory'));
+            $this->service(MessageBusInterface::class)->dispatch($delivered->with(new ReceivedStamp('inventory')));
+        };
+
+        $this->api('POST', "/$shop/orders", ['quantity' => 1], 202);
+
+        $events = array_values(array_filter($this->api('GET', "/$shop")['events'], static fn (array $event): bool => $event['message'] === $broker->first));
+        self::assertSame(['published', 'delivered', 'handled'], array_column($events, 'kind'));
+        self::assertArrayNotHasKey('deliveryId', $events[0]);
     }
 }

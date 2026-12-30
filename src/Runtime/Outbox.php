@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Runtime;
 
 use App\Lab\Deliveries;
-use App\Lab\EventKind;
 use App\Lab\Shops;
 use App\Lab\Timeline;
 use App\Messages\Message;
@@ -91,15 +90,15 @@ final readonly class Outbox
             $stamps[] = new DelayStamp($delayMs);
         }
         for ($copy = 0; $copy < ($faults->duplicates ? 2 : 1); ++$copy) {
-            $this->timeline->message(EventKind::Published, $sender, $message, target: $message::recipient(), delayMs: $faults->slow ? $this->slowMs : null);
             $id = Uuid::v7()->toRfc4122();
             $this->deliveries->sent($id, $message, $delayMs);
             try {
-                $this->bus->dispatch($message, [...$stamps, new DeliveryStamp($id)]);
+                $this->bus->dispatch($message, [...$stamps, new DeliveryStamp($id), new PublicationStamp($sender, $faults->slow ? $this->slowMs : null)]);
             } catch (ExceptionInterface|AMQPExceptionInterface $exception) {
                 $this->deliveries->notSent($id);
                 throw $exception;
             }
+            $this->timeline->published($sender, $message, $id, $faults->slow ? $this->slowMs : null);
         }
     }
 }

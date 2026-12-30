@@ -9,6 +9,7 @@
         "ext-iconv": "*",
         "doctrine/dbal": "^4.6",
         "jwage/phpamqplib-messenger": "^0.12.2",
+        "php-amqplib/php-amqplib": "^3.8",
         "symfony/console": "8.2.*",
         "symfony/dotenv": "8.2.*",
         "symfony/flex": "^2",
