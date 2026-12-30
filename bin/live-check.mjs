@@ -7,7 +7,7 @@ const none = {
 };
 
 async function call(method, path, body) {
-  const response = await fetch(`${base}/api/shops${path}`, { method, body: body && JSON.stringify(body) });
+  const response = await fetch(`${base}/api/shops${path}`, { method, body: body && JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   if (!response.ok) throw new Error(`${method} ${path}: ${response.status}`);
   return response.json();
 }
@@ -42,7 +42,7 @@ async function scenario(name, faults, expected, orders = 1, stock = 20) {
     refused: snapshot.bank.rejected > 0,
     consistent: snapshot.consistent,
   };
-  const passed = Object.entries(expected).every(([key, value]) => actual[key] === value);
+  const passed = idle(snapshot) && Object.entries(expected).every(([key, value]) => actual[key] === value);
   console.log(`${passed ? "ok  " : "FAIL"} ${name} ${Date.now() - started} ms ${JSON.stringify(actual)}`);
   return passed;
 }
