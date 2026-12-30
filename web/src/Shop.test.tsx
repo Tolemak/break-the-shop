@@ -740,6 +740,126 @@ it("when a completed burst has not appeared yet the first duration cannot finish
     { start, before: start })).toBe("done");
 });
 
+it("when nothing is left in stock a scenario card opens a full shop before placing its order", async () => {
+  await open(snapshot({ stock: { ...snapshot().stock, available: 0 } }));
+  const faults = { ...defaults, down: { ...defaults.down, payment: true } };
+  respond(snapshot({ id: "fresh" }), 201);
+  respond(faults);
+  respond({ orderId: "sale" }, 202);
+  await click("Payments down");
+  expect(writes()).toEqual([
+    ["POST", "/api/shops", { stock: 20 }],
+    ["PUT", "/api/shops/fresh/faults", faults],
+    ["POST", "/api/shops/fresh/orders", { quantity: 1 }],
+  ]);
+  expect(host.querySelector(".selected")?.textContent).toContain("Payments down");
+});
+
+it("when the visitor asks for a new shop manual orders go to a full one", async () => {
+  await open(snapshot({ stock: { ...snapshot().stock, available: 0 } }));
+  respond(snapshot({ id: "fresh" }), 201);
+  await click("New shop");
+  respond({ orderId: "sale" }, 202);
+  await click("Place an order");
+  expect(writes()).toEqual([
+    ["POST", "/api/shops", { stock: 20 }],
+    ["POST", "/api/shops/fresh/orders", { quantity: 1 }],
+  ]);
+});
+
+async function reachDamage(mission: Mission) {
+  const scenario = cases.find(item => item.mission === mission)!;
+  history.replaceState(null, "", "#mission-" + mission);
+  await open();
+  respond(snapshot({ id: "broken" }), 201);
+  respond({ ...defaults, ...scenario.broken });
+  respond({}, 202);
+  await click("Break it");
+  respond(snapshot({ id: "broken", ...scenario.damage }));
+  await tick(700);
+  await click("See the damage");
+  return scenario;
+}
+
+it.each([950, 1200])("when three workers need %i ms after one needed 950 ms the mission is not complete", async durationMs => {
+  await reachDamage("queue");
+  respond({ ...defaults, consumers: 3 });
+  respond({}, 202);
+  await click("Fix it");
+  respond(snapshot({ id: "broken", bursts: [{ ...burst, id: "second", consumers: 3, durationMs }, burst] }));
+  await tick(700);
+  expect(host.textContent).toContain("It wasn’t faster this time");
+  expect(host.textContent).not.toContain("Mission complete");
+  expect(sessionStorage.getItem("break-the-shop.done.queue")).toBeNull();
+  act(() => root.render(<Shop lang="pl" />));
+  expect(host.textContent).toContain("Tym razem nie było szybciej");
+});
+
+it("when a burst runs longer than a minute the longest queue stays in the result", async () => {
+  history.replaceState(null, "", "#mission-queue");
+  await open();
+  respond(snapshot({ id: "long" }), 201);
+  respond(defaults);
+  respond({}, 202);
+  await click("Break it");
+  const running = snapshot({ id: "long", settled: false, bursts: [{ ...burst, durationMs: null }] });
+  respond({ ...running, metrics: { ...running.metrics, payment: { ...metrics, queued: 6 } } });
+  await tick(700);
+  let shop = running;
+  api.mockImplementation(async () => Response.json(shop));
+  await tick(63000);
+  shop = snapshot({ id: "long", bursts: [burst] });
+  await tick(700);
+  await click("See the damage");
+  expect(host.textContent).toContain("Peak queue depth · 6");
+});
+
+it.each(cases)("when the repair of $mission never reaches the server the visitor can repeat it", async ({ mission }) => {
+  const { fixed, damage, repair, fresh, comparison } = await reachDamage(mission);
+  const label = mission === "parked" ? "Retry" : "Fix it";
+  const safe = { ...defaults, ...fixed };
+  if (fresh) respond(snapshot({ id: "lost" }), 201);
+  respond(safe);
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  await click(label);
+  expect(host.textContent).toContain("Couldn’t confirm");
+  expect(() => button(label)).toThrow(label);
+  respond(snapshot(fresh ? { id: "lost" } : { id: "broken", ...damage }));
+  await tick(1400);
+
+  if (fresh) respond(snapshot({ id: "again" }), 201);
+  respond(safe);
+  respond({}, 202);
+  await click(label);
+  respond(snapshot({ id: fresh ? "again" : "broken", ...repair }));
+  await tick(700);
+  expect(host.textContent).toContain("Mission complete");
+  expect(host.querySelector(".comparison")?.textContent).toMatch(comparison);
+});
+
+it.each(["saga", "parked"] as const)("when only the answer to the repair of %s is lost the shop completes it without a second request", async mission => {
+  const { fixed, repair } = await reachDamage(mission);
+  respond({ ...defaults, ...fixed });
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  await click(mission === "parked" ? "Retry" : "Fix it");
+  const sent = writes().length;
+  respond(snapshot({ id: "broken", ...repair }));
+  await tick(1400);
+  expect(host.textContent).toContain("Mission complete");
+  expect(writes()).toHaveLength(sent);
+});
+
+it("when the new shop for a repair cannot open the damaged one stays", async () => {
+  const { damage } = await reachDamage("twice");
+  api.mockRejectedValueOnce(new TypeError("offline"));
+  await click("Fix it");
+  respond(snapshot({ id: "broken", ...damage }));
+  await tick(1400);
+  expect(sessionStorage.getItem(SHOP_KEY)).toBe("broken");
+  expect(api.mock.calls.at(-1)?.[0]).toBe("/api/shops/broken?after=0");
+  expect(button("Fix it").matches(":disabled")).toBe(false);
+});
+
 it("when the Polish visitor opens the default page all missions lead to the matching instructions", async () => {
   history.replaceState(null, "", "#missions");
   respond(snapshot(), 201);

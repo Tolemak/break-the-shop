@@ -4,7 +4,7 @@ parameters:
     shop.slow_ms: 2500
     shop.bank_ms: 250
     shop.bank_timeout_ms: 400
-    shop.race_ms: 150
+    shop.race_ms: 1200
     shop.lifetime_seconds: 7200
     env(DATA_DIR): '%kernel.project_dir%/var/data'
     env(TRUSTED_PROXIES): ''

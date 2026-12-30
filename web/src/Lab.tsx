@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Faults, Snapshot } from "./contract.ts";
 import { describeEvent } from "./events.ts";
-import { defaults } from "./missions.ts";
+import { defaults, FULL_STOCK } from "./missions.ts";
 import { Traffic } from "./Traffic.tsx";
 import { TraceView } from "./TraceView.tsx";
 import { MESSAGES, type Lang, type Messages } from "./i18n.ts";
@@ -17,7 +17,8 @@ type Props = { api: Api; lang: Lang };
 const scenarios = ["payments", "protected", "unprotected"] as const;
 type Scenario = typeof scenarios[number];
 type Switch = typeof switches[keyof typeof switches][number];
-type Submit = (faults: Faults, quantity: number) => void;
+/** Kept above the lab, which starts over with every new shop */
+export type Choice = { name: Scenario; shopId: string };
 
 function scenarioFaults(name: Scenario): Faults {
   return {
@@ -58,6 +59,7 @@ export function Checkout({ api, lang }: Props) {
       </select>
     </label>
     <button onClick={() => api.run({ size, quantity })}>{t.burst}</button>
+    <button onClick={() => api.run({ stock: FULL_STOCK })}>{t.newShop}</button>
   </fieldset>;
 }
 
@@ -79,15 +81,14 @@ export function Controls({ api, t }: { api: Api; t: Messages }) {
   </section></fieldset>;
 }
 
-function Guides({ t, submit }: { t: Messages; submit: Submit }) {
-  const [selected, select] = useState<Scenario>();
+function Guides({ t, selected, play }: { t: Messages; selected: Scenario | undefined; play: (name: Scenario) => void }) {
   return (
     <section className="guides">
       <h2>{t.scenarios}</h2>
       <div>
         {scenarios.map((name, index) => (
           <button key={name} aria-describedby={name} className={selected === name ? "selected" : ""}
-            onClick={() => { select(name); submit(scenarioFaults(name), 1); }}>
+            onClick={() => play(name)}>
             <span aria-hidden="true">{(index + 1).toLocaleString(t.locale, { minimumIntegerDigits: 2 })} ↗</span>
             <strong>{t[name]}</strong>
             <small aria-hidden="true" id={name}>{t[`${name}Watch`]}</small>
@@ -133,13 +134,22 @@ function Records({ shop, t, money, pick, lang }: { pick: (id: string) => void; l
   );
 }
 
-export function Lab({ api, lang }: Props) {
+export function Lab({ api, lang, choice, choose }: Props & { choice: Choice | undefined; choose: (choice: Choice) => void }) {
   const t = MESSAGES[lang];
   const shop = api.shop!;
   const tabs = ["orders", "traffic", "trace", "parked", "log"] as const;
   const [tab, select] = useState<typeof tabs[number]>("orders");
   const [selected, pick] = useState<string>();
   const format = new Intl.NumberFormat(lang, { style: "currency", currency: "PLN" });
+
+  async function play(name: Scenario) {
+    choose({ name, shopId: shop.id });
+    const result = await api.run({
+      faults: scenarioFaults(name), quantity: 1, ...(shop.stock.available === 0 && { stock: FULL_STOCK }),
+    });
+    if (result) choose({ name, shopId: result.start.id });
+  }
+
   return <>
     <div className="actions">{tabs.map(name =>
       <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>
@@ -148,7 +158,8 @@ export function Lab({ api, lang }: Props) {
     {tab === "orders" && <>
       <Records shop={shop} lang={lang} t={t} money={cents => format.format(cents / 100)}
         pick={id => { pick(id); select("trace"); }} />
-      <fieldset disabled={api.busy}><Guides t={t} submit={(faults, quantity) => api.run({ faults, quantity })} /></fieldset>
+      <fieldset disabled={api.busy}><Guides t={t} play={play}
+        selected={choice?.shopId === shop.id ? choice.name : undefined} /></fieldset>
     </>}
     {tab === "traffic" && <Traffic shop={shop} history={api.history} lang={lang} />}
     {tab === "trace" && <TraceView api={api} selected={selected} pick={pick} lang={lang} />}

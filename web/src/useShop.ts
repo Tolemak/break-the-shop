@@ -12,6 +12,12 @@ export interface Action {
   parked?: { messageId: string; action: "retry" | "discard" };
 }
 
+/** `sent` is false when a request failed; `start` is the shop as last confirmed before the order */
+export interface Result {
+  start: Snapshot;
+  sent: boolean;
+}
+
 export const SHOP_KEY = "break-the-shop.id";
 const base = "/api/shops";
 const interval = 700;
@@ -51,7 +57,7 @@ export function useShop() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"shopBusy" | "orderLimit" | "limited" | "offline" | "writeError" | "expired" | null>(null);
   const [history, setHistory] = useState<Sample[]>([]);
-  const send = useRef<(action: Action) => Promise<Snapshot | undefined>>(async () => undefined);
+  const send = useRef<(action: Action) => Promise<Result | undefined>>(async () => undefined);
 
   useEffect(() => {
     let id = readStored(SHOP_KEY, true);
@@ -134,9 +140,9 @@ export function useShop() {
       const { signal } = active;
       try {
         if (stock) {
-          reset();
           const fresh = await request<Snapshot>("", signal, "POST", { stock });
           if (signal.aborted) return;
+          reset();
           accept(fresh);
         }
         const path = "/" + encodeURIComponent(confirmed.id);
@@ -156,12 +162,13 @@ export function useShop() {
         }
         if (signal.aborted) return;
         schedule(interval);
-        return confirmed;
+        return { start: confirmed, sent: true };
       } catch (reason) {
-        if (!signal.aborted) {
-          setShop(confirmed);
-          recover(reason);
-        }
+        if (signal.aborted) return;
+        const start = confirmed;
+        setShop(start);
+        recover(reason);
+        return { start, sent: false };
       } finally {
         writing = false;
         if (!signal.aborted) setBusy(false);

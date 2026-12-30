@@ -4,7 +4,7 @@ import { MESSAGES, type Lang } from "./i18n.ts";
 import { useShop } from "./useShop.ts";
 import { Guide, Menu } from "./Missions.tsx";
 import { defaults, missions, type Mission } from "./missions.ts";
-import { Lab, Controls, Checkout } from "./Lab.tsx";
+import { Lab, Controls, Checkout, type Choice } from "./Lab.tsx";
 
 export function Shop({ lang }: { lang: Lang }) {
   const t = MESSAGES[lang];
@@ -12,6 +12,7 @@ export function Shop({ lang }: { lang: Lang }) {
   const { shop, error } = api;
   const [hash, setHash] = useState(location.hash);
   const [started, setStarted] = useState<Mission>();
+  const [choice, choose] = useState<Choice>();
   useEffect(() => {
     const change = () => setHash(location.hash);
     window.addEventListener("hashchange", change);
@@ -39,7 +40,7 @@ export function Shop({ lang }: { lang: Lang }) {
         {lab ? shop && <Controls api={api} t={t} /> :
           mission ? <Guide key={mission} id={mission} api={api} t={t} lang={lang} onStart={() => setStarted(mission)} /> : <Menu t={t} />}
       </div>
-      {lab && shop && <Lab key={shop.id} api={api} lang={lang} />}
+      {lab && shop && <Lab key={shop.id} api={api} lang={lang} choice={choice} choose={choose} />}
     </main>
   );
 }

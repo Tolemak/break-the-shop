@@ -30,6 +30,8 @@ final class Databases
         'inventory' => [
             'CREATE TABLE IF NOT EXISTS reservations (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL, quantity INTEGER NOT NULL)',
             'CREATE INDEX IF NOT EXISTS reservations_shop ON reservations (shop_id, order_id)',
+            'CREATE TABLE IF NOT EXISTS stock_reads (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL, read_at INTEGER NOT NULL)',
+            'CREATE INDEX IF NOT EXISTS stock_reads_shop ON stock_reads (shop_id, read_at)',
         ],
         'payment' => [
             'CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, shop_id TEXT NOT NULL, order_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)',
@@ -74,7 +76,7 @@ final class Databases
             $database = $this->of($service);
             $tables = match ($service) {
                 Service::Ordering => ['orders', 'saga_steps', 'bursts'],
-                Service::Inventory => ['reservations'],
+                Service::Inventory => ['reservations', 'stock_reads'],
                 Service::Payment => ['entries', 'breakers', 'bank_waits'],
                 Service::Shipping => ['shipments'],
             };
