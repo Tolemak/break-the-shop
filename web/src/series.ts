@@ -16,11 +16,22 @@ function starved({ metrics }: Sample) {
     && services.every(service => metrics[service].running === 0);
 }
 
-/** For five seconds messages have waited and no worker has taken any */
+/** The counters cover a sliding window, so a partial fall is only old work leaving it; all at zero is a new shop */
+function progressed({ metrics: before }: Sample, { metrics: after }: Sample) {
+  const idle = (metrics: Sample["metrics"]) =>
+    services.every(service => metrics[service].finished + metrics[service].failed === 0);
+  return services.some(service => after[service].finished > before[service].finished
+    || after[service].failed > before[service].failed) || (idle(after) && !idle(before));
+}
+
+/** For five seconds of samples messages have waited and no worker has taken any */
 export function stalled(history: Sample[]) {
   const last = history.at(-1);
-  const moved = history.findLast(point => !starved(point));
-  return !!last && last.at - (moved?.at ?? 0) >= 5000;
+  const start = history.findLast((point, index) => {
+    const previous = history[index - 1];
+    return !previous || !starved(previous) || !starved(point) || progressed(previous, point);
+  });
+  return !!last && !!start && last.at - start.at >= 5000;
 }
 
 export function peak(history: Sample[], start: Snapshot) {

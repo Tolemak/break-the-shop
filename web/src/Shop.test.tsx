@@ -6,7 +6,7 @@ import { Shop } from "./Shop.tsx";
 import { SHOP_KEY } from "./useShop.ts";
 
 import { detect, type Mission } from "./missions.ts";
-import { sample, depth } from "./series.ts";
+import { sample, depth, stalled } from "./series.ts";
 import { waterfall } from "./trace.ts";
 
 const metrics = { queued: 0, delayed: 0, running: 0, finished: 0, failed: 0, waitP50Ms: null, waitP95Ms: null };
@@ -690,6 +690,56 @@ it("when traffic ages past one minute only recent waiting and active work contri
   const history = sample([{ at: 1, metrics: data }, { at: 2, metrics: data }],
     { at: 60002, metrics: { ...data, payment } });
   expect(history.map(point => [point.at, depth(point.metrics.payment)])).toEqual([[2, 0], [60002, 10]]);
+});
+
+const noon = Date.UTC(2026, 0, 1, 12);
+
+function waiting(ms: number, changes: Partial<Snapshot["metrics"]> = {}) {
+  return { at: noon + ms, metrics: { ...snapshot().metrics, inventory: { ...metrics, queued: 3 }, ...changes } };
+}
+
+function polls(changes: (index: number) => Partial<Snapshot["metrics"]> = () => ({})) {
+  return Array.from({ length: 12 }, (_, index) => waiting(index * 700, changes(index)));
+}
+
+it("when a long pause leaves one sample the standstill starts with it", () => {
+  const history = sample([waiting(0)], waiting(61000));
+  expect(history).toHaveLength(1);
+  expect(stalled(history)).toBe(false);
+  expect(stalled(sample(history, waiting(65999)))).toBe(false);
+  expect(stalled(sample(history, waiting(66000)))).toBe(true);
+});
+
+it("when samples are far apart only a gap without progress counts as a standstill", () => {
+  const payment = { ...metrics, finished: 1 };
+  expect(stalled([waiting(0), waiting(50000)])).toBe(true);
+  expect(stalled([waiting(0), waiting(50000, { payment })])).toBe(false);
+  expect(stalled([{ at: noon, metrics: snapshot().metrics }, waiting(50000)])).toBe(false);
+});
+
+it("when nothing moves for five seconds the shop is stalled", () => {
+  expect(stalled([])).toBe(false);
+  expect(stalled(polls().slice(0, 8))).toBe(false);
+  expect(stalled(polls().slice(0, 9))).toBe(true);
+});
+
+it.each(["finished", "failed"] as const)("when only the %s counter shows progress the shop is not stalled", counter => {
+  expect(stalled(polls(index => ({ inventory: { ...metrics, queued: 3, [counter]: index } })))).toBe(false);
+});
+
+it("when one service moves while another waits the shop is not stalled", () => {
+  expect(stalled(polls(() => ({ payment: { ...metrics, running: 1 } })))).toBe(false);
+  expect(stalled(polls(index => ({ payment: { ...metrics, finished: index } })))).toBe(false);
+});
+
+it("when old deliveries leave the counters the shop stays stalled", () => {
+  expect(stalled(polls(index => ({ payment: { ...metrics, finished: 20 - index } })))).toBe(true);
+});
+
+it("when a new shop resets the counters the standstill starts again", () => {
+  const history = polls(index => index < 6 ? { payment: { ...metrics, finished: 4, failed: 1 } } : {});
+  expect(stalled(history)).toBe(false);
+  expect(stalled([...history, waiting(6 * 700 + 5000)])).toBe(true);
 });
 
 it("when the operator scales up and submits a burst traffic shows actual acceptance and bank delays", async () => {
