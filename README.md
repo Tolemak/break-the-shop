@@ -20,9 +20,7 @@ Then open `http://localhost:8080`. Set `PORT` to use another port.
 
 ## Deploy
 
-The port listens on `127.0.0.1` only, so put a reverse proxy in front of it and set `TRUSTED_PROXIES=private_ranges`. The proxy has to set `X-Forwarded-For` and `X-Forwarded-Proto`. When it is `https`, the browser upgrades every request. Without `TRUSTED_PROXIES` every visitor has the proxy's address, so all of them share one request limit.
-
-One address may read 200 times in 10 seconds, open 30 shops in 10 minutes, and each shop takes 40 actions a minute. The CPU limits in `compose.yaml` add up to 0.92 of a core.
+The port listens on `127.0.0.1` only, so put a reverse proxy in front of it and set `TRUSTED_PROXIES=private_ranges`. The proxy headers, CDN setup and request limits are described in [docs/deployment.md](docs/deployment.md).
 
 ## How it works
 

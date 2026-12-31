@@ -36,7 +36,14 @@ final class WorkerListener
     #[AsEventListener]
     public function onReceived(WorkerMessageReceivedEvent $event): void
     {
-        $this->delivery->start($event->getEnvelope());
+        $envelope = $event->getEnvelope();
+        $this->delivery->start($envelope);
+        $message = $envelope->getMessage();
+        $delivery = $envelope->last(DeliveryStamp::class);
+        $publication = $envelope->last(PublicationStamp::class);
+        if ($message instanceof Message && null !== $delivery && null !== $publication) {
+            $this->timeline->published($publication->sender, $message, $delivery->id, $publication->delayMs);
+        }
     }
 
     #[AsEventListener(priority: -10)]

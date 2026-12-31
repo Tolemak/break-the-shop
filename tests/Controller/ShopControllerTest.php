@@ -116,4 +116,26 @@ final class ShopControllerTest extends ShopTestCase
             unset($_SERVER['TRUSTED_PROXIES'], $_ENV['TRUSTED_PROXIES']);
         }
     }
+
+    #[TestWith(['private_ranges', 429])]
+    #[TestWith(['private_ranges,173.245.48.0/20', 201])]
+    public function testSeesTheVisitorBehindACdnOnlyWhenItsRangeIsTrusted(string $proxies, int $secondVisitor): void
+    {
+        $_SERVER['TRUSTED_PROXIES'] = $_ENV['TRUSTED_PROXIES'] = $proxies;
+        try {
+            self::ensureKernelShutdown();
+            $this->client = self::createClient();
+            $this->client->disableReboot();
+            $this->client->setServerParameter('REMOTE_ADDR', '172.18.0.1');
+            for ($i = 0; $i < 5; ++$i) {
+                $this->client->request('POST', '/api/shops', server: ['HTTP_X_FORWARDED_FOR' => '203.0.113.1, 173.245.48.5']);
+                self::assertResponseStatusCodeSame(201);
+            }
+
+            $this->client->request('POST', '/api/shops', server: ['HTTP_X_FORWARDED_FOR' => '203.0.113.2, 173.245.48.5']);
+            self::assertResponseStatusCodeSame($secondVisitor);
+        } finally {
+            unset($_SERVER['TRUSTED_PROXIES'], $_ENV['TRUSTED_PROXIES']);
+        }
+    }
 }
