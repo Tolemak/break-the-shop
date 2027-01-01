@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM composer:2.11@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
 
-FROM php:8.6-apache-trixie@sha256:2d32fba858407e43fb6693f2c90054dede2f4277c74380910c4482f4091491ac AS runtime
+FROM php:8.6-apache-trixie@sha256:e3165d36189834070b41574d388dbd831cc5ecfefe0e925e2bcc49dfdf42fca5 AS runtime
 RUN docker-php-ext-install sockets pcntl
 
 FROM runtime AS vendor
